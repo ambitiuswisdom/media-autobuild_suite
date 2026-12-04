@@ -157,10 +157,15 @@ vcs_get_latest_tag() {
 
 # vcs_set_url https://github.com/FFmpeg/FFmpeg.git
 vcs_set_url() {
-    if vcs_test_remote "$1"; then
+    local conf
+    conf=$'\n'$(git config --get-regexp '^remote\.origin\.(url|fetch|followremotehead)$')$'\n'
+    if [[ $conf != *$'\n'"remote.origin.url $1"$'\n'* ]] && vcs_test_remote "$1"; then
         git remote set-url origin "$1"
     fi
-    git config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+    [[ $conf == *$'\nremote.origin.fetch +refs/heads/*:refs/remotes/origin/*\n'* ]] ||
+        git config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+    [[ $conf == *$'\nremote.origin.followremotehead always\n'* ]] ||
+        git config remote.origin.followremotehead always
 }
 
 # vcs_clone https://gitlab.com/libtiff/libtiff.git tiff v4.1.0
@@ -194,7 +199,6 @@ vcs_fetch() (
     set -x
     [[ -f $(git rev-parse --git-dir)/shallow ]] && unshallow="--unshallow" || unshallow=''
     git fetch --all -Ppft $unshallow
-    git remote set-head -a origin
 )
 
 # do_mabs_clone "$vcsURL" "$vcsFolder" "$ref"
@@ -807,6 +811,7 @@ do_getFFmpegConfig() {
         mapfile -t FFMPEG_DEFAULT_OPTS < <(do_readbatoptions_ffmpeg "ffmpeg_options_(builtin|basic)" /trunk/media-autobuild_suite.bat)
         [[ $ffmpegChoice != n ]] && mapfile -t -O "${#FFMPEG_DEFAULT_OPTS[@]}" FFMPEG_DEFAULT_OPTS < <(do_readbatoptions_ffmpeg "ffmpeg_options_zeranoe" /trunk/media-autobuild_suite.bat)
         [[ $ffmpegChoice == f ]] && mapfile -t -O "${#FFMPEG_DEFAULT_OPTS[@]}" FFMPEG_DEFAULT_OPTS < <(do_readbatoptions_ffmpeg "ffmpeg_options_full(|_shared)" /trunk/media-autobuild_suite.bat)
+        [[ $ffmpegChoice == f && $openh264 == source ]] && FFMPEG_DEFAULT_OPTS+=(--enable-libopenh264)
         echo "Imported default FFmpeg options from .bat"
     else
         if [[ -f "$LOCALBUILDDIR/ffmpeg_options_$bits.txt" ]]; then
@@ -940,6 +945,7 @@ do_changeFFmpegConfig() {
     fi
     if [[ $ffmpeg == "bothstatic" ]]; then
         do_removeOption "--enable-opencl"
+        [[ $openh264 = source ]] || do_removeOption "--enable-libopenh264"
     fi
 }
 
@@ -1565,89 +1571,72 @@ do_makeinstall() {
     extra_script post install
 }
 
-do_hide_pacman_sharedlibs() {
-    local packages="$1"
-    local revert="$2"
-    shift 2
-    set -- $packages
-    set -- $(pacman -Qql "$@" 2> /dev/null | grep .dll.a)
-
-    for file in "$@"; do
-        if [[ -f "${file%*.dll.a}.a" ]]; then
-            if [[ -z $revert ]]; then
-                mv -f "${file}" "${file}.dyn"
-            elif [[ -n $revert && -f "${file}.dyn" && ! -f ${file} ]]; then
-                mv -f "${file}.dyn" "${file}"
-            elif [[ -n $revert && -f "${file}.dyn" ]]; then
-                rm -f "${file}.dyn"
-            fi
+do_unhide_pacman_sharedlibs() {
+    local file
+    for file in $(pacman -Qql "$@" 2> /dev/null | grep '\.dll\.a$'); do
+        [[ -f ${file%.dll.a}.a && -f $file.dyn ]] || continue
+        if [[ -f $file ]]; then
+            rm -f "$file.dyn"
+        else
+            mv -f "$file.dyn" "$file"
         fi
     done
 }
 
 do_hide_all_sharedlibs() {
     local dryrun="${dry:-n}"
-    local files
-    files="$(find /{clang64,ucrt64}/lib /{clang64/x86_64,ucrt64/x86_64}-w64-mingw32/lib -name "*.dll.a" 2> /dev/null)"
-    local tomove=()
-    for file in $files; do
-        [[ -f ${file%*.dll.a}.a ]] && tomove+=("$file")
-    done
-    if [[ -n ${tomove[*]} ]]; then
-        if [[ $dryrun == "n" ]]; then
-            printf '%s\0' "${tomove[@]}" | xargs -0ri mv -f '{}' '{}.dyn'
-        else
-            printf '%s\n' "${tomove[@]}"
-        fi
+    local file tomove=()
+    while IFS= read -r -d '' file; do
+        [[ -f ${file%.dll.a}.a ]] && tomove+=("$file")
+    done < <(find /{clang64,ucrt64}/lib /{clang64/x86_64,ucrt64/x86_64}-w64-mingw32/lib \
+        -name "*.dll.a" -print0 2> /dev/null)
+    ((${#tomove[@]})) || return 0
+    if [[ $dryrun == "n" ]]; then
+        printf '%s\0' "${tomove[@]}" | xargs -0 rename -l .dll.a .dll.a.dyn
+    else
+        printf '%s\n' "${tomove[@]}"
     fi
 }
 
 do_unhide_all_sharedlibs() {
     local dryrun="${dry:-n}"
-    local files
-    files="$(find /{ucrt64,clang64}/lib /{ucrt64/x86_64,clang64/x86_64}-w64-mingw32/lib -name "*.dll.a.dyn" 2> /dev/null)"
-    local tomove=()
-    local todelete=()
-    for file in $files; do
-        if [[ -f ${file%*.dyn} ]]; then
+    local file tomove=() todelete=()
+    while IFS= read -r -d '' file; do
+        if [[ -f ${file%.dyn} ]]; then
             todelete+=("$file")
         else
-            tomove+=("${file%*.dyn}")
+            tomove+=("$file")
         fi
-    done
+    done < <(find /{ucrt64,clang64}/lib /{ucrt64/x86_64,clang64/x86_64}-w64-mingw32/lib \
+        -name "*.dll.a.dyn" -print0 2> /dev/null)
     if [[ $dryrun == "n" ]]; then
-        printf '%s\n' "${todelete[@]}" | xargs -ri rm -f '{}'
-        printf '%s\n' "${tomove[@]}" | xargs -ri mv -f '{}.dyn' '{}'
+        ((${#todelete[@]})) && printf '%s\0' "${todelete[@]}" | xargs -0 rm -f
+        ((${#tomove[@]})) && printf '%s\0' "${tomove[@]}" | xargs -0 rename -l .dll.a.dyn .dll.a
     else
-        printf 'rm %s\n' "${todelete[@]}"
-        printf '%s\n' "${tomove[@]}"
+        ((${#todelete[@]})) && printf 'rm %s\n' "${todelete[@]}"
+        ((${#tomove[@]})) && printf '%s\n' "${tomove[@]%.dyn}"
     fi
+    return 0
+}
+
+# exact name only, reads the local db directly since each pacman start takes ~0.5s
+pacman_db_has_pkg() {
+    local entry db=/var/lib/pacman/local
+    for entry in "$db/$1"-*; do
+        [[ ${entry#"$db/$1"-} =~ ^[^-]+-[^-]+$ && -f $entry/desc ]] && return 0
+    done
+    return 1
 }
 
 do_pacman_resolve_pkgs() (
     : "${prefix=$MINGW_PACKAGE_PREFIX-}"
-    # Prefer exact matches, then provides
-    pkg=$(pacsift --exact --sync --any "${@/#/--name=$prefix}" 2> /dev/null)
-    [[ -z $pkg ]] && pkg=$(pacsift --exact --sync --any "${@/#/--provides=$prefix}" 2> /dev/null)
-    if [[ -z $pkg ]]; then
-        do_simple_print "${red}Failed to resolve pacman package '$prefix$1'.${reset}" >&2
-        return 1
-    fi
-    echo "${pkg#*/"$prefix"}"
-)
-
-is_pkg_installed() (
-    : "${prefix=$MINGW_PACKAGE_PREFIX-}"
-    # checks if a package is installed/provided by a package that is installed
-    # example is omp, which is purely a provided packge, so that fails with pacman -Qe
-    pacsift --exact --local --any --exists --provides="$prefix$1" --name="$prefix$1" > /dev/null 2>&1
+    set -o pipefail
+    pacman -Sddp --noconfirm --print-format '%n' "${@/#/$prefix}" | sed "s/^$prefix//"
 )
 
 do_pacman_install() (
-    ret=true
     prefix=$MINGW_PACKAGE_PREFIX-
     file=/etc/pac-mingw-extra.pk
-    pkgs=()
     while true; do
         case "$1" in
         -m)
@@ -1658,43 +1647,41 @@ do_pacman_install() (
         *) break ;;
         esac
     done
-    for pkg; do
-        resolved=$(do_pacman_resolve_pkgs "$pkg") || return 1
-        for line in $resolved; do
-            if ! is_pkg_installed "$line"; then
-                pkgs+=("$line")
-            fi
-        done
-    done
 
-    for pkg in "${pkgs[@]}"; do
-        do_simple_print -n "Installing $pkg... "
-        if pacman -S \
-            --noconfirm --ask=20 --needed \
-            --overwrite "/usr/*" \
-            --overwrite "/ucrt64/*" \
-            --overwrite "/mingw64/*" \
-            --overwrite "/mingw32/*" \
-            --overwrite "/clang64/*" \
-            "$prefix$pkg" > /dev/null 2>&1; then
-            pacman -D --asexplicit "$prefix$pkg" > /dev/null 2>&1
-            echo "$pkg" >> $file
-            echo "done"
-        else
-            ret=false
-            echo "failed"
-        fi
+    missing=()
+    for pkg; do
+        pacman_db_has_pkg "$prefix$pkg" || missing+=("$prefix$pkg")
     done
-    sort -uo $file{,} > /dev/null 2>&1
+    ((${#missing[@]})) || return 0
+    out=$(pacman -T "${missing[@]}" 2> /dev/null)
+    case $? in
+    0) return 0 ;;
+    127) mapfile -t missing <<< "$out" ;;
+    esac
+
+    resolved=$(do_pacman_resolve_pkgs "${missing[@]#"$prefix"}") || return 1
+    mapfile -t pkgs < <(sort -u <<< "$resolved")
+
+    do_simple_print -n "Installing ${pkgs[*]}... "
+    if ! pacman -S --noconfirm --ask=20 --needed \
+        --overwrite "/usr/*" \
+        --overwrite "/ucrt64/*" \
+        --overwrite "/clang64/*" \
+        "${pkgs[@]/#/$prefix}" > /dev/null 2>&1; then
+        echo "failed"
+        return 1
+    fi
+    # -S --asexplicit would mark the pulled in dependencies explicit too
+    pacman -D --asexplicit "${pkgs[@]/#/$prefix}" > /dev/null 2>&1
+    printf '%s\n' "${pkgs[@]}" >> "$file"
+    sort -uo "$file"{,} > /dev/null 2>&1
     do_hide_all_sharedlibs
-    $ret
+    echo "done"
 )
 
 do_pacman_remove() (
-    ret=true
     prefix=$MINGW_PACKAGE_PREFIX-
     file=/etc/pac-mingw-extra.pk
-    pkgs=()
     while true; do
         case "$1" in
         -m)
@@ -1705,29 +1692,30 @@ do_pacman_remove() (
         *) break ;;
         esac
     done
-    for pkg; do
-        for line in $(do_pacman_resolve_pkgs "$pkg"); do
-            if is_pkg_installed "$line"; then
-                pkgs+=("$line")
-            fi
-        done
-    done
 
-    for pkg in "${pkgs[@]}"; do
-        sed -i "/^${pkg}$/d" "$file" > /dev/null 2>&1
-        do_simple_print -n "Uninstalling $pkg... "
-        do_hide_pacman_sharedlibs "$prefix$pkg" revert
-        if pacman -Rs --noconfirm --ask=20 "$prefix$pkg" > /dev/null 2>&1; then
-            echo "done"
-        else
-            ret=false
-            pacman -D --asdeps "$prefix$pkg" > /dev/null 2>&1
-            echo "failed"
-        fi
+    pkgs=()
+    for pkg; do
+        pacman_db_has_pkg "$prefix$pkg" && pkgs+=("$prefix$pkg")
     done
-    sort -uo "$file"{,} > /dev/null 2>&1
-    do_hide_all_sharedlibs
-    $ret
+    ((${#pkgs[@]})) || return 0
+    sed -i "$(printf '/^%s$/d;' "${pkgs[@]#"$prefix"}")" "$file" > /dev/null 2>&1
+
+    do_simple_print -n "Uninstalling ${pkgs[*]#"$prefix"}... "
+    mapfile -t removing < <(pacman -Rsu -p --print-format '%n' "${pkgs[@]}" 2> /dev/null | grep -v ' ')
+    if ((${#removing[@]})); then
+        do_unhide_pacman_sharedlibs "${removing[@]}"
+        pacman -Rnsu --noconfirm --ask=20 "${pkgs[@]}" > /dev/null 2>&1 || do_hide_all_sharedlibs
+    fi
+    kept=()
+    for pkg in "${pkgs[@]}"; do
+        pacman_db_has_pkg "$pkg" && kept+=("$pkg")
+    done
+    if ((${#kept[@]})); then
+        pacman -D --asdeps "${kept[@]}" > /dev/null 2>&1
+        echo "failed, still needed: ${kept[*]#"$prefix"}"
+        return 1
+    fi
+    echo "done"
 )
 
 do_prompt() {
@@ -2203,30 +2191,6 @@ do_fix_pkgconfig_abspaths() {
         xargs -0r sed -ri "s;${_keys}=.*$LOCALDESTDIR;\1=$_root;g"
 }
 
-do_clean_old_builds() {
-    local _old_libs=(j{config,error,morecfg,peglib}.h
-        lib{jpeg,nettle,gnurx,regex}.{,l}a
-        lib{opencore-amr{nb,wb},twolame,theora{,enc,dec},caca,magic,uchardet}.{,l}a
-        libSDL{,main}.{,l}a libopen{jpwl,mj2,jp2}.{a,pc}
-        include/{nettle,opencore-amr{nb,wb},theora,cdio,SDL,openjpeg-2.{1,2},luajit-2.0,uchardet}
-        regex.h magic.h
-        {nettle,vo-aacenc,sdl,uchardet}.pc
-        {opencore-amr{nb,wb},twolame,theora{,enc,dec},caca,dcadec,libEGL}.pc
-        libcdio_{cdda,paranoia}.{{,l}a,pc}
-        twolame.h bin-audio/{twolame,cd-paranoia}.exe
-        bin-global/{{file,uchardet}.exe,sdl-config,luajit-2.0.4.exe}
-        libebur128.a ebur128.h
-        liburiparser.{{,l}a,pc}
-        libchromaprint.{a,pc} chromaprint.h
-        bin-global/libgcrypt-config libgcrypt.a gcrypt.h
-        lib/libgcrypt.def bin-global/{dumpsexp,hmac256,mpicalc}.exe
-        crossc.{h,pc} libcrossc.a
-        include/onig{uruma,gnu,posix}.h libonig.a oniguruma.pc
-    )
-
-    do_uninstall q all "${_old_libs[@]}"
-}
-
 grep_or_sed() {
     local grep_re="$1"
     local grep_file="$2"
@@ -2254,14 +2218,20 @@ grep_and_sed() {
 }
 
 do_cmake_targets_error_to_warning() {
-    local targetsfile
+    local cmake_dir="$MINGW_PREFIX/lib/cmake"
+    local -a targets_files
     if [[ "$1" == *".cmake" ]]; then
-        targetsfile="$MINGW_PREFIX/lib/cmake/$1"
+        targets_files=("$cmake_dir/$1")
     else
-        targetsfile="$MINGW_PREFIX/lib/cmake/$1/$1Targets.cmake"
+        local targets_base="$cmake_dir/$1/$1Targets"
+        targets_files=("$targets_base.cmake")
+        # Some packages export shared targets separately.
+        if [[ -f ${targets_base}_shared.cmake ]]; then
+            targets_files+=("${targets_base}_shared.cmake")
+        fi
     fi
     sed -i 's;message(FATAL_ERROR "The imported target;message(WARNING "The imported target;' \
-        "${targetsfile}"
+        "${targets_files[@]}"
 }
 
 fix_cmake_crap_exports() {

@@ -38,6 +38,7 @@ while true; do
     --ffmpegPath=* ) ffmpegPath="${1#*=}"; shift ;;
     --ffmpegChoice=* ) ffmpegChoice=${1#*=} && shift ;;
     --ffmpegKeepLegacyOpts=* ) ffmpegKeepLegacyOpts=${1#*=} && shift ;;
+    --openh264=* ) openh264=${1#*=} && shift ;;
     --mpv=* ) mpv=${1#*=} && shift ;;
     --libmpv=* ) libmpv=${1#*=} && shift ;;
     --deleteSource=* ) deleteSource=${1#*=} && shift ;;
@@ -122,7 +123,6 @@ declare -A MPV_OPTS
 eval "MPV_OPTS=($(do_getMpvConfig))"
 
 do_fix_pkgconfig_abspaths
-do_clean_old_builds
 
 # In case a build was interrupted before reversing hide_conflicting_libs
 [[ -d $LOCALDESTDIR/opt/cyanffmpeg ]] &&
@@ -154,7 +154,7 @@ if [[ $libavif = y ]] || [[ $dovitool = y ]] || [[ $zlib = rs ]] || enabled libr
 fi
 
 _check=(libz.a zlib.pc)
-_zlib_uninstall=(lib/cmake/{zlib,minizip} z{conf,lib,lib_name_mangling}.h include/minizip libminizip.{,l}a minizip.pc)
+_zlib_uninstall=(lib/cmake/{zlib,minizip} z{conf,lib,lib_name_mangling}.h chromeconf.h include/minizip libzs.a libminizip.{,l,s}a minizip.pc)
 if [[ $zlib = n ]]; then
     # uninstall existing zlib files, if the user switched from building zlib to using the msys2 package
     do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
@@ -164,89 +164,66 @@ else
     if [[ $zlib = y ]]; then
         [[ $standalone = y ]] && _check+=(bin-global/mini{,un}zip.exe)
         if do_vcs "$SOURCE_REPO_ZLIB"; then
-            do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
-            sed -i 's; -L${sharedlibdir};;' zlib.pc.in
-            do_cmakeinstall -DZLIB_BUILD_{TESTING,SHARED}=OFF -DZLIB_INSTALL_COMPAT_DLL=OFF
+            zlib_patches=https://raw.githubusercontent.com/msys2/MINGW-packages/master/mingw-w64-zlib
+            do_patch "$zlib_patches/01-no-extra-suffix-for-static-library.patch"
+            extracommands=()
             if [[ $standalone = y ]]; then
-                cd_safe ../contrib/minizip
-                sed -i 's/Libs.private.*/& -lbz2/' minizip.pc.in
-                do_autoreconf
-                CFLAGS+=" -DHAVE_BZIP2" do_separate_confmakeinstall global --enable-demos LIBS="-lbz2"
+                do_pacman_install bzip2
+                do_patch "$zlib_patches/08-Add-bzip2-library-to-pkg-config-file.patch"
+                sed -Ei 's/(OUTPUT_NAME mini(un)?zip)static\)/\1)/' contrib/minizip/CMakeLists.txt
+                extracommands=(global -DZLIB_BUILD_MINIZIP=ON -DMINIZIP_ENABLE_BZIP2=ON)
             fi
-            [[ -f "$LOCALDESTDIR"/lib/libzs.a ]] && mv -f "$LOCALDESTDIR"/lib/libz{s,}.a
+            do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
+            do_cmakeinstall "${extracommands[@]}" -DZLIB_BUILD_{TESTING,SHARED}=OFF
             do_checkIfExist
+            unset zlib_patches extracommands
         fi
     elif [[ $zlib = chromium ]]; then
         [[ $standalone = y ]] && _check+=(bin-global/mini{,g}zip.exe)
         if do_vcs "$SOURCE_REPO_ZLIBCHROMIUM"; then
+            do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/zlib-chromium/0001-CMake-fix-standalone-static-builds-on-MinGW.patch"
             do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
             extracommands=()
             [[ $standalone = y ]] && extracommands=(-DBUILD_MINIZIP_BIN=YES -DBUILD_MINIGZIP=YES)
-            # these macros are for some reason not set, even though they should be according to CMakeLists.txt
-            zlib_macros="-DINFLATE_CHUNK_SIMD_SSE2 -DADLER32_SIMD_SSSE3 -DINFLATE_CHUNK_READ_64LE -DCRC32_SIMD_SSE42_PCLMUL -DDEFLATE_SLIDE_HASH_SSE2 -D_LARGEFILE64_SOURCE=1 -DX86_WINDOWS"
-            sed -i 's; -L${sharedlibdir};;' zlib.pc.cmakein
-            # add missing header and source files needed for compilation, force all executables to link with static zlib, and name libraries correctly with -DUNIX=OFF
-            sed -e 's;ioapi.h;ioapi.h contrib/minizip/iowin32.c contrib/minizip/iowin32.h;' \
-                -e 's;\(target.*\) zlib);\1 zlibstatic);' -e 's;BUILD_SHARED_LIBS AND WIN32;MINGW;' \
-                -e 's;zlib PROPERTIES SUFFIX "1.dll";zlib zlibstatic PROPERTIES OUTPUT_NAME z;' \
-                -e 's/${zlib_static_suffix}//' \
-                -e 's/zlib.h)/zlib.h chromeconf.h)/' \
-                -i CMakeLists.txt
-            sed -i 's|#include "chromeconf.h"||' zconf.h
-            grep_or_sed 'string.h' contrib/bench/zlib_bench.cc 's/#include <stdlib.h>/#include <stdlib.h>\n#include <string.h>/'
-            # the win32 dir is missing, so copy the folder from original zlib
-            do_wget -c -r -q "https://github.com/madler/zlib/archive/refs/heads/develop.tar.gz"
-            tar --strip-components=1 -xzf develop.tar.gz zlib-develop/win32
-            do_cmakeinstall -DUNIX=OFF -DINSTALL_PKGCONFIG_DIR="${LOCALDESTDIR}/lib/pkgconfig" \
-                -DUSE_ZLIB_RABIN_KARP_HASH=ON -DENABLE_SIMD_OPTIMIZATIONS=ON \
-                -DCMAKE_C_FLAGS="${CFLAGS} ${zlib_macros} -msse4.2 -mpclmul" "${extracommands[@]}"
+            do_cmakeinstall -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_STATIC=ON \
+                -DUSE_ZLIB_RABIN_KARP_HASH=ON -DENABLE_SIMD_OPTIMIZATIONS=ON "${extracommands[@]}"
             [[ $standalone = y ]] && do_install minizip_bin.exe bin-global/minizip.exe &&
                 do_install minigzip_bin.exe bin-global/minigzip.exe
-            # there's no option to disable building the shared library, so delete them manually
-            [[ -f "$LOCALDESTDIR"/lib/libz.dll.a ]] && rm -f "$LOCALDESTDIR"/lib/libz.dll.a
-            [[ -f "$LOCALDESTDIR"/bin/libz.dll ]] && rm -f "$LOCALDESTDIR"/bin/libz.dll
             do_checkIfExist
             unset extracommands
-        fi
-    elif [[ $zlib = cloudflare ]]; then
-        [[ $standalone = y ]] && _check+=(bin-global/minigzip.exe)
-        if do_vcs "$SOURCE_REPO_ZLIBCLOUDFLARE"; then
-            do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
-            extracommands=()
-            [[ $standalone = y ]] && extracommands=(-DBUILD_EXAMPLES=YES)
-            sed -i 's; -L${sharedlibdir};;' zlib.pc.in
-            do_cmakeinstall -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${extracommands[@]}"
-            [[ $standalone = y ]] && do_install minigzip.exe bin-global/
-            do_checkIfExist
-            unset extracommands
-        fi
-        if enabled zlib; then
-            do_addOption --extra-cflags=-Wno-error=incompatible-pointer-types
         fi
     elif [[ $zlib = ng ]]; then
         [[ $standalone = y ]] && _check+=(bin-global/mini{,g}zip.exe)
         if do_vcs "$SOURCE_REPO_ZLIBNG"; then
             do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
-            do_cmakeinstall global -DZLIB_COMPAT=ON -DWITH_GTEST=OFF -DZLIB_ENABLE_TESTS=OFF
+            do_cmakeinstall global -DZLIB_COMPAT=ON -DBUILD_TESTING=OFF
             if [[ $standalone = y ]] &&
                 do_vcs "$SOURCE_REPO_MINIZIPNG"; then
                 do_cmake_targets_error_to_warning zstd
-                do_cmakeinstall global -DMZ_BUILD_TESTS=ON
+                do_cmakeinstall global -DMZ_BUILD_TESTS=ON -DMZ_OPENSSL=OFF
             fi
             do_checkIfExist
         fi
     elif [[ $zlib = rs ]]; then
         if do_vcs "$SOURCE_REPO_ZLIBRS"; then
-            do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
             cd_safe libz-rs-sys-cdylib
             # edit package metadata and library name to match zlib
-            sed -e 's;libz_rs;libz;' -e 's;z_rs;z;' -i Cargo.toml
+            sed -e 's;libz_rs;libz;' -e 's;z_rs;z;' \
+                -e '/^\[package\.metadata\.capi\.header\]$/a subdirectory = ""' -i Cargo.toml
+            # gzprintf and gzvprintf require the upstream gzprintf feature and nightly Rust.
+            # Upstream declares gzopen_w in zlib.h but has yet to implement it on Windows.
             PKG_CONFIG="$LOCALDESTDIR/bin/ab-pkg-config-static.bat" \
                 log "rust.capi" cargo capi build \
                 --release --jobs "$cpuCount" --prefix="$LOCALDESTDIR" -F gz
-            do_install "target/$CARCH-pc-windows-gnu$rust_target_suffix/release/libz.a" libz.a
-            do_install "target/$CARCH-pc-windows-gnu$rust_target_suffix/release/libz.pc" zlib.pc
+            zlib_rs_output="target/$CARCH-pc-windows-gnu$rust_target_suffix/release"
+            zlib_rs_include=../libz-rs-sys/include
+            do_uninstall "${_check[@]}" "${_zlib_uninstall[@]}"
+            do_install "$zlib_rs_output/libz.a" libz.a
+            do_install "$zlib_rs_output/libz.pc" zlib.pc
+            do_install "$zlib_rs_include/zlib.h" zlib.h
+            do_install "$zlib_rs_include/zconf.h" zconf.h
             do_checkIfExist
+            unset zlib_rs_output zlib_rs_include
         fi
     fi
 fi
@@ -360,7 +337,7 @@ fi
 
 _deps=("$zlib_dir"/lib/libz.a)
 _check=(libxml2.a libxml2/libxml/xmlIO.h libxml-2.0.pc)
-if { enabled_any libxml2 libbluray || [[ $cyanrip = y ]] || ! mpv_disabled libbluray; } &&
+if { enabled_any libxml2 libbluray || [[ $cyanrip = y || $vlc = y ]] || ! mpv_disabled libbluray; } &&
     do_vcs "$SOURCE_REPO_LIBXML2"; then
     do_uninstall include/libxml2/libxml "${_check[@]}"
     extracommands=("-DLIBXML2_WITH_PYTHON=OFF" "-DLIBXML2_WITH_TESTS=OFF")
@@ -385,7 +362,7 @@ if [[ $ffmpeg != no ]] && enabled libastcenc; then
     fi
 fi
 
-_check=(aribcaption/aribcaption.h libaribcaption.{a,pc})
+_check=(libaribcaption.{a,pc} aribcaption/aribcaption.h)
 if [[ $ffmpeg != no ]] && enabled libaribcaption &&
     do_vcs "$SOURCE_REPO_ARIBCAPTION"; then
     do_uninstall include/aribcaption lib/cmake/aribcaption "${_check[@]}"
@@ -407,7 +384,7 @@ if [[ $ffmpeg != no ]] && enabled libaribb24; then
     fi
 fi
 
-if [[ $mpv = y ]] ||
+if [[ $mpv = y || $vlc = y ]] ||
     { [[ $ffmpeg != no ]] && enabled_any libass libfreetype {lib,}fontconfig libfribidi; }; then
     do_pacman_remove python-rst2pdf
     do_pacman_remove freetype fontconfig harfbuzz fribidi
@@ -464,7 +441,6 @@ if [[ $mpv = y ]] ||
     [[ $standalone = y ]] && _check+=(bin-video/fribidi.exe)
     [[ $ffmpeg = sharedlibs ]] && _check+=(bin-video/libfribidi-0.dll libfribidi.dll.a)
     if do_vcs "$SOURCE_REPO_FRIBIDI"; then
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/fribidi/0001-bin-only-use-vendored-getopt-if-not-provided.patch" am
         extracommands=("-Ddocs=false" "-Dtests=false")
         [[ $standalone = n ]] && extracommands+=("-Dbin=false")
         [[ $ffmpeg = sharedlibs ]] && extracommands+=(--default-library=both)
@@ -473,7 +449,7 @@ if [[ $mpv = y ]] ||
         unset extracommands
     fi
 
-    _check=(ass/ass{,_types}.h libass.{a,pc})
+    _check=(libass.{a,pc} ass/ass{,_types}.h)
     _deps=(lib{freetype,fontconfig,harfbuzz,fribidi}.a)
     [[ $ffmpeg = sharedlibs ]] && _check+=(bin-video/libass-9.dll libass.dll.a)
     if do_vcs "$SOURCE_REPO_LIBASS"; then
@@ -512,7 +488,7 @@ if [[ $curl = y ]] || { [[ $curl = n ]] && enabled libcurl; }; then
     enabled mbedtls && curl=mbedtls
 fi
 
-if enabled_any gnutls librtmp || [[ $rtmpdump = y || $curl = gnutls ]]; then
+if enabled_any gnutls librtmp || [[ $rtmpdump = y || $curl = gnutls || $vlc = y ]]; then
     do_pacman_install nettle
     grep_and_sed '__declspec(__dllimport__)' "$MINGW_PREFIX"/include/gmp.h \
         's|__declspec\(__dllimport__\)||g' "$MINGW_PREFIX"/include/gmp.h
@@ -539,7 +515,7 @@ if [[ $curl = openssl ]] || { [[ $ffmpeg != no ]] && enabled openssl; }; then
 fi
 hide_libressl -R
 if [[ $curl = libressl ]] || { [[ $ffmpeg != no ]] && enabled libtls; }; then
-    _check=(tls.h lib{crypto,ssl,tls}.{pc,{,l}a} openssl.pc)
+    _check=(lib{crypto,ssl,tls}.{{,l}a,pc} openssl.pc tls.h)
     [[ $standalone = y ]] && _check+=(bin-global/openssl.exe)
     if do_vcs "$SOURCE_REPO_LIBRESSL" libressl; then
         do_uninstall etc/ssl include/openssl "${_check[@]}"
@@ -578,9 +554,8 @@ if [[ $mediainfo = y || $bmx = y || $curl != n ]]; then
     _deps=(libidn2.a)
     _check=(libpsl.{a,h,pc})
     [[ $standalone == y ]] && _check+=(bin-global/psl.exe)
-    if do_pkgConfig "libpsl = 0.23.3" &&
-        do_wget -h 93941f85a1e7bd593fa94f299233cb5dfc91cd144fd9a78a6ceb75001c5b03be \
-        "https://github.com/rockdaboot/libpsl/releases/download/0.23.3/libpsl-0.23.3.tar.gz"; then
+    if do_vcs "$SOURCE_REPO_LIBPSL"; then
+        do_git_submodule
         do_uninstall libpsl.la "${_check[@]}"
         do_mesoninstall global -Druntime=libidn2 -Dtests=false
         do_checkIfExist
@@ -589,7 +564,7 @@ fi
 
 if [[ $mediainfo = y || $bmx = y || $curl != n || $cyanrip = y ]]; then
     do_pacman_install brotli nghttp2
-    _check=(curl/curl.h libcurl.{a,pc})
+    _check=(libcurl.{a,pc} curl/curl.h)
     case $curl in
     libressl) _deps=(libssl.a) ;;
     openssl) _deps=("$MINGW_PREFIX/lib/libssl.a") ;;
@@ -799,30 +774,6 @@ fi
 if { [[ $ffmpeg != no || $standalone = y ]] && enabled libtesseract; } ||
     ! mpv_disabled libarchive; then
     do_pacman_install libarchive
-    # need to fixup libarchive.pc
-    grep_and_sed libiconv.dll.a "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc" \
-        '/Libs/{
-            s| -L'"${MINGW_PREFIX}"'/lib||g
-            s|'"${MINGW_PREFIX}"'/lib/lib(.+)\.dll\.a|-l\1|g
-        }'
-    grep_or_sed ws2_32 "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc" 's;Libs.private:.*;& -lws2_32;g'
-    grep_or_sed crypt32 "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc" 's;Libs.private:.*;& -lcrypt32;g'
-    # Replace the manual -l flags with proper requirements
-    grep_and_sed '-lz([[:space:]]+|$)' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lz([[:space:]]+|$); ;g;s;Requires.private:.*;& zlib;g'
-    grep_and_sed '-lbz2 ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lbz2([[:space:]]+|$); ;g;s;Requires.private:.*;& bzip2;g'
-    grep_and_sed '-llzma ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-llzma([[:space:]]+|$); ;g;s;Requires.private:.*;& liblzma;g'
-    grep_and_sed '-lb2 ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lb2([[:space:]]+|$); ;g;s;Requires.private:.*;& libb2;g'
-    grep_and_sed '-llz4 ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-llz4([[:space:]]+|$); ;g;s;Requires.private:.*;& liblz4;g'
-    grep_and_sed '-lzstd ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lzstd([[:space:]]+|$); ;g;s;Requires.private:.*;& libzstd;g'
-    grep_and_sed '-lcrypto ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lcrypto([[:space:]]+|$); ;g;s;Requires.private:.*;& libcrypto;g'
-    grep_and_sed '-liconv ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-liconv([[:space:]]+|$); ;g;s;Requires.private:.*;& iconv;g'
-    grep_and_sed '-lexpat ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lexpat([[:space:]]+|$); ;g;s;Requires.private:.*;& expat;g'
-    grep_and_sed '-lpcre2-posix ' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lpcre2-posix([[:space:]]+|$); ;g;s;Requires.private:.*;& libpcre2-posix;g'
-    grep_and_sed '-lssl' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"  's;[[:space:]]+-lssl([[:space:]]+|$); ;g;s;Requires.private:.*;& libssl;g'
-    sed -Ei 's;[[:space:]]+; ;g' "$MINGW_PREFIX/lib/pkgconfig/libarchive.pc"
-
-    # Fixup some __imp_zlib related symbols, but in libz.a.
-    fix_impsyms "$MINGW_PREFIX/lib/libarchive.a" libarchive
 fi
 
 if [[ $ffmpeg != no || $standalone = y ]] && enabled libtesseract; then
@@ -876,7 +827,7 @@ if { { [[ $ffmpeg != no ]] && enabled librubberband; } ||
     do_checkIfExist
 fi
 
-_check=(zimg{.h,++.hpp} libzimg.{,l}a zimg.pc)
+_check=(libzimg.{,l}a zimg.pc zimg{.h,++.hpp})
 if [[ $ffmpeg != no ]] && enabled libzimg &&
     do_vcs "$SOURCE_REPO_ZIMG"; then
     do_git_submodule
@@ -887,7 +838,7 @@ if [[ $ffmpeg != no ]] && enabled libzimg &&
     do_checkIfExist
 fi
 
-_check=(svt-jpegxs/SvtJpegxs{,Dec,Enc}.h libSvtJpegxs.a SvtJpegxs.pc)
+_check=(libSvtJpegxs.a SvtJpegxs.pc svt-jpegxs/SvtJpegxs{,Dec,Enc}.h)
 [[ $standalone = y ]] && _check+=(bin-global/SvtJpegxs{De,En}cApp.exe)
 if [[ $ffmpeg != no ]] && enabled libsvtjpegxs &&
     do_vcs "$SOURCE_REPO_SVTJXS"; then
@@ -921,7 +872,7 @@ if [[ $ffmpeg != no || $sox != n ]]; then
     fi
 fi
 
-_check=(ilbc.h libilbc.{a,pc})
+_check=(libilbc.{a,pc} ilbc.h)
 if [[ $ffmpeg != no ]] && enabled libilbc &&
     do_vcs "$SOURCE_REPO_LIBILBC"; then
     do_git_submodule
@@ -979,10 +930,9 @@ grep_or_sed pthread "$LOCALDESTDIR/lib/pkgconfig/flac.pc" 's/Libs.private: /&-pt
 
 _check=(libvo-amrwbenc.{,l}a vo-amrwbenc.pc)
 if [[ $ffmpeg != no || $sox != n ]] && enabled libvo-amrwbenc &&
-    do_pkgConfig "vo-amrwbenc = 0.1.3" &&
-    do_wget_sf -h f63bb92bde0b1583cb3cb344c12922e0 \
-        "opencore-amr/vo-amrwbenc/vo-amrwbenc-0.1.3.tar.gz"; then
+    do_vcs "$SOURCE_REPO_VOAMRWBENC"; then
     do_uninstall include/vo-amrwbenc "${_check[@]}"
+    do_autoreconf
     do_separate_confmakeinstall
     do_checkIfExist
 fi
@@ -1029,7 +979,7 @@ _check=(bin-audio/ogg{enc,dec}.exe)
 _deps=(ogg.pc vorbis.pc)
 if [[ $standalone = y ]] && enabled libvorbis &&
     do_vcs "$SOURCE_REPO_VORBIS_TOOLS"; then
-    do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/vorbis-tools/0002-getopt-just-remove-it.patch" am
+    do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/vorbis-tools/0001-getopt-just-remove-it.patch" am
     do_autoreconf
     do_uninstall "${_check[@]}"
     extracommands=()
@@ -1054,7 +1004,7 @@ if [[ $standalone = y ]] && enabled libopus; then
     do_pacman_install openssl
     hide_libressl
     do_pacman_remove opusfile
-    _check=(opus/opusfile.h libopus{file,url}.{,l}a opus{file,url}.pc)
+    _check=(libopus{file,url}.{,l}a opus{file,url}.pc opus/opusfile.h)
     _deps=(ogg.pc opus.pc "$MINGW_PREFIX"/lib/pkgconfig/libssl.pc)
     if do_vcs "$SOURCE_REPO_OPUSFILE"; then
         do_uninstall "${_check[@]}"
@@ -1065,7 +1015,7 @@ if [[ $standalone = y ]] && enabled libopus; then
         do_checkIfExist
     fi
 
-    _check=(opus/opusenc.h libopusenc.{pc,{,l}a})
+    _check=(libopusenc.{{,l}a,pc} opus/opusenc.h)
     _deps=(opus.pc)
     if do_vcs "$SOURCE_REPO_LIBOPUSENC"; then
         do_uninstall "${_check[@]}"
@@ -1086,7 +1036,7 @@ if [[ $standalone = y ]] && enabled libopus; then
     hide_libressl -R
 fi
 
-_check=(soxr.h libsoxr.a)
+_check=(libsoxr.a soxr.h)
 if [[ $ffmpeg != no ]] && enabled libsoxr &&
     do_vcs "$SOURCE_REPO_LIBSOXR" libsoxr; then
     do_uninstall "${_check[@]}"
@@ -1128,7 +1078,6 @@ if [[ $standalone = y ]] && enabled libmp3lame; then
         do_patch "$_mingw_patches_lame/0006-dont-use-outdated-symbol-list.patch"
         do_patch "$_mingw_patches_lame/0008-skip-termcap.patch"
         do_patch "$_mingw_patches_lame/0010-frontend-utf8-id3v2-setters.patch"
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/lame/0001-libmp3lame-vector-Makefile.am-Add-msse-to-fix-i686-c.patch"
         do_autoreconf
         do_separate_conf --enable-nasm
         do_make
@@ -1142,7 +1091,7 @@ _check=(libgme.{a,pc})
 if [[ $ffmpeg != no ]] && enabled libgme &&
     do_vcs "$SOURCE_REPO_LIBGME"; then
     do_uninstall include/gme "${_check[@]}"
-    do_cmakeinstall -DENABLE_UBSAN=OFF
+    do_cmakeinstall -DENABLE_UBSAN=OFF -DGME_BUILD_EXAMPLES=OFF
     grep_and_sed '-lz' "$LOCALDESTDIR/lib/pkgconfig/libgme.pc" \
         '/Version:/a\
 Requires: zlib
@@ -1219,7 +1168,7 @@ fi
 _check=(bin-audio/sox_ng.exe sox_ng.pc)
 _deps=(libsndfile.a opus.pc "$MINGW_PREFIX"/lib/libmp3lame.a)
 if [[ $sox = ng || $sox = both ]]; then
-    do_pacman_install libmad libid3tag
+    do_pacman_install libmad libid3tag speexdsp
     extracommands=()
     if enabled libopus; then
         # libopusenc is what lets sox_ng write opus, not just read it
@@ -1299,20 +1248,16 @@ if enabled libflite && do_vcs "$SOURCE_REPO_FLITE"; then
     do_checkIfExist
 fi
 
-_check=(shine/layer3.h libshine.{,l}a shine.pc)
+_check=(libshine.{,l}a shine.pc shine/shine.h)
 [[ $standalone = y ]] && _check+=(bin-audio/shineenc.exe)
 if enabled libshine && do_vcs "$SOURCE_REPO_SHINE"; then
     do_uninstall "${_check[@]}"
-    [[ $standalone = n ]] && sed -i '/bin_PROGRAMS/,+4d' Makefile.am
-    # fix out-of-root build
-    # shellcheck disable=SC2016
-    sed -ri -e 's;(libshine.sym)$;$(srcdir)/\1;' \
-        -e '/libshine_la_HEADERS/{s;(src/lib);$(srcdir)/\1;}' \
-        -e '/shineenc_CFLAGS/{s;(src/lib);$(srcdir)/\1;}' Makefile.am
-    [[ ! -f configure ]] || rm configure
     do_autoreconf
-    do_separate_confmakeinstall audio
+    extracommands=(--disable-wasm)
+    [[ $standalone = n ]] && extracommands+=(--disable-shineenc)
+    do_separate_confmakeinstall audio "${extracommands[@]}"
     do_checkIfExist
+    unset extracommands
 fi
 
 _check=(openal.pc libopenal.a)
@@ -1321,7 +1266,7 @@ if { { [[ $ffmpeg != no ]] &&
     do_vcs "$SOURCE_REPO_OPENAL"; then
     do_uninstall "${_check[@]}"
     do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/openal-soft/0001-CMake-Fix-issues-for-mingw-w64.patch" am
-    do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/openal-soft/0003-CMake-include-gsl-include-for-main-lib-too.patch" am
+    do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/openal-soft/0002-CMake-include-gsl-include-for-main-lib-too.patch" am
     CC=${CC/ccache /}.bat CXX=${CXX/ccache /}.bat \
         do_cmakeinstall -DLIBTYPE=STATIC -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_ENABLE_MODULES=OFF \
             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
@@ -1426,7 +1371,8 @@ fi
 
 _check=(libvpx.a vpx.pc)
 [[ $standalone = y || $av1an = y ]] && _check+=(bin-video/vpxenc.exe)
-if { enabled libvpx || [[ $vpx = y ]]; } && do_vcs "$SOURCE_REPO_VPX" vpx; then
+if { { [[ $ffmpeg != no ]] && enabled libvpx; } || [[ $vpx = y ]]; } &&
+    do_vcs "$SOURCE_REPO_VPX" vpx; then
     do_pacman_install yasm
     extracommands=()
     [[ -f config.mk ]] && log "distclean" make distclean
@@ -1483,9 +1429,9 @@ if { [[ $aom = y ]] || [[ $libavif = y ]] || { [[ $ffmpeg != no ]] && enabled li
     unset extracommands
 fi
 
-_check=(dav1d/dav1d.h dav1d.pc libdav1d.a)
+_check=(libdav1d.a dav1d.pc dav1d/dav1d.h)
 [[ $standalone = y ]] && _check+=(bin-video/dav1d.exe)
-if { [[ $dav1d = y ]] || [[ $libavif = y ]] || { [[ $ffmpeg != no ]] && enabled libdav1d; }; } &&
+if { [[ $dav1d = y ]] || [[ $libavif = y ]] || [[ $vlc = y ]] || { [[ $ffmpeg != no ]] && enabled libdav1d; }; } &&
     do_vcs "$SOURCE_REPO_DAV1D"; then
     do_uninstall include/dav1d "${_check[@]}"
     extracommands=()
@@ -1534,8 +1480,6 @@ if { [[ $rav1e = y ]] || [[ $libavif = y ]] || enabled librav1e; } &&
             --release --jobs "$cpuCount" --prefix="$LOCALDESTDIR" \
             --destdir="$PWD/install-$bits"
 
-        # do_install "install-$bits/bin/rav1e.dll" bin-video/
-        # do_install "install-$bits/lib/librav1e.dll.a" lib/
         do_install "$(find "install-$bits/" -name "librav1e.a")" lib/
         do_install "$(find "install-$bits/" -name "rav1e.pc")" lib/pkgconfig/
         sed -i 's/\\/\//g' "$LOCALDESTDIR/lib/pkgconfig/rav1e.pc" >/dev/null 2>&1
@@ -1553,7 +1497,7 @@ if [[ $standalone = y || $svtav1 = y || $av1an = y ]]; then
     _check+=(bin-video/SvtAv1EncApp.exe)
     extracommands=(-DBUILD_APPS=ON)
 fi
-if { [[ $svtav1 = y ]] || enabled libsvtav1; } &&
+if { [[ $svtav1 = y ]] || { [[ $ffmpeg != no ]] && enabled libsvtav1; }; } &&
     do_vcs "$SOURCE_REPO_SVTAV1"; then
     do_uninstall include/svt-av1 "${_check[@]}" include/svt-av1
     do_cmakeinstall video -DUNIX=OFF -DENABLE_AVX512=ON "${extracommands[@]}"
@@ -1594,7 +1538,7 @@ if { [[ $other265 = y ]] || { [[ $ffmpeg != no ]] && enabled libkvazaar; }; } &&
     extracommands=(-DBUILD_KVAZAAR_BINARY=OFF)
     [[ $standalone = y || $other265 = y ]] && extracommands=(-DBUILD_KVAZAAR_BINARY=ON)
     CFLAGS+=" -fno-asynchronous-unwind-tables" \
-        do_cmakeinstall video -DBUILD_TESTS=OFF -DGIT_SUBMODULE=OFF -DKVZ_BIT_DEPTHS=10 "${extracommands[@]}"
+        do_cmakeinstall video -DBUILD_TESTS=OFF -DGIT_SUBMODULE=OFF "${extracommands[@]}"
     grep_or_sed pthread "$LOCALDESTDIR/lib/pkgconfig/kvazaar.pc" 's/^Libs.private:.*/& -lpthread/'
     grep_or_sed 'KVZ_STATIC_LIB' "$LOCALDESTDIR/lib/pkgconfig/kvazaar.pc" \
     '/^Cflags:/a Cflags.private: -DKVZ_STATIC_LIB'
@@ -1602,14 +1546,33 @@ if { [[ $other265 = y ]] || { [[ $ffmpeg != no ]] && enabled libkvazaar; }; } &&
     unset extracommands
 fi
 
-_check=(libSDL2{,main}.a sdl2.pc SDL2/SDL.h)
-if { { [[ $ffmpeg != no ]] &&
+if { [[ $ffmpeg != no ]] &&
     { enabled sdl2 || ! disabled_any sdl2 autodetect; }; } ||
-    mpv_enabled sdl2; } &&
-    do_vcs "$SOURCE_REPO_SDL2"; then
-    do_uninstall include/SDL2 lib/cmake/SDL2 bin/sdl2-config libSDL2{,_test,main}.la libSDL2_test.a "${_check[@]}"
-    do_cmakeinstall -DUNIX=OFF -DSDL_TEST=OFF
-    do_checkIfExist
+    mpv_enabled sdl2; then
+    _check=(libSDL3.a sdl3.pc SDL3/SDL.h)
+    if do_vcs "$SOURCE_REPO_SDL"; then
+        # linking libmincore.a leaves some ws2_32 and crypt32 imports unbound in mpv
+        grep_and_sed ' mincore\)' CMakeLists.txt 's/ mincore\)/)/'
+        do_uninstall include/SDL3 lib/cmake/SDL3 "${_check[@]}"
+        do_cmakeinstall -DUNIX=OFF -DSDL_TEST_LIBRARY=OFF
+        do_checkIfExist
+    fi
+
+    _deps=(libSDL3.a)
+    _check=(libSDL2{,main}.a sdl2-compat.pc SDL2/SDL.h)
+    if do_vcs "$SOURCE_REPO_SDL2_COMPAT"; then
+        _mingw_patches_sdl2compat="https://raw.githubusercontent.com/msys2/MINGW-packages/master/mingw-w64-sdl2-compat"
+        # git am needs a clean tree, so apply these before the plain patches
+        do_patch "$_mingw_patches_sdl2compat/0003-Enable-static-library-support-for-Windows.patch" am
+        do_patch "$_mingw_patches_sdl2compat/0004-Make-static-library-really-static-for-MinGW.patch" am
+        do_patch "$_mingw_patches_sdl2compat/0001-just-build-normal.patch"
+        grep_and_sed 'set\(installed_targets SDL2\)' CMakeLists.txt 's/set\(installed_targets SDL2\)/set(installed_targets)/'
+        do_uninstall include/SDL2 lib/cmake/SDL2 bin/sdl2-config sdl2.pc \
+            libSDL2{,_test,main}.la libSDL2_test.a "${_check[@]}"
+        do_cmakeinstall -DUNIX=OFF -DSDL2COMPAT_TESTS=OFF -DSDL2COMPAT_STATIC=ON
+        do_checkIfExist
+        unset _mingw_patches_sdl2compat
+    fi
 fi
 
 _check=(libdvdread.a dvdread.pc)
@@ -1767,6 +1730,11 @@ fi
 _check=(liblcevc_dec_api.a lcevc_dec.pc LCEVC/lcevc_dec.h)
 if [[ $ffmpeg != no ]] && enabled liblcevc-dec &&
     do_vcs "$SOURCE_REPO_LCEVCDEC"; then
+    if [[ $CC =~ clang ]]; then
+        grep_or_sed errno.h src/common/include/LCEVC/common/detail/threads_win32.h \
+            '/common\/platform\.h/ a\#include <errno.h>'
+        grep_or_sed cstdlib src/api_utility/src/picture_layout.cpp '/<cassert>/ a\#include <cstdlib>'
+    fi
     do_uninstall include/LCEVC "${_check[@]}"
     do_cmakeinstall -DVN_SDK_{TRACING,METRICS,DIAGNOSTICS_ASYNC}=OFF
     do_checkIfExist
@@ -1845,7 +1813,7 @@ if [[ $ffmpeg != no ]] && enabled libvidstab; then
     fi
 fi
 
-_check=(libzvbi.{h,{,l}a} zvbi-0.2.pc)
+_check=(libzvbi.{,l}a zvbi-0.2.pc libzvbi.h)
 if [[ $ffmpeg != no ]] && enabled libzvbi &&
     do_vcs "$SOURCE_REPO_ZVBI"; then
     do_uninstall "${_check[@]}" zvbi-0.2.pc
@@ -1856,11 +1824,10 @@ if [[ $ffmpeg != no ]] && enabled libzvbi &&
     cd_safe ..
     log pkgconfig make SUBDIRS=. install
     do_checkIfExist
-    unset _vlc_zvbi_patches
 fi
 
 if [[ $ffmpeg != no ]] && enabled_any frei0r ladspa; then
-    _check=(frei0r.{h,pc})
+    _check=(frei0r.{pc,h})
     if do_vcs "$SOURCE_REPO_FREI0R"; then
         do_uninstall lib/frei0r-1 "${_check[@]}"
         do_pacman_install gavl
@@ -1937,7 +1904,7 @@ fi
 
 if [[ $x264 != no ]] ||
     { [[ $ffmpeg != no ]] && enabled libx264; }; then
-    _check=(x264{,_config}.h libx264.a x264.pc)
+    _check=(libx264.a x264.pc x264{,_config}.h)
     [[ $standalone = y || $av1an = y ]] && _check+=(bin-video/x264.exe)
     _bitdepth=$(get_api_version x264_config.h BIT_DEPTH)
     if do_vcs "$SOURCE_REPO_X264" ||
@@ -2024,7 +1991,7 @@ if [[ $x264 != no ]] ||
             extracommands+=(--disable-cli)
         fi
 
-        _check=(x264{,_config}.h x264.pc)
+        _check=(x264.pc x264{,_config}.h)
         [[ $standalone = y || $av1an = y ]] && _check+=(bin-video/x264.exe)
         [[ -f config.h ]] && log "distclean" make distclean
 
@@ -2061,7 +2028,7 @@ else
     pc_exists x264 || do_removeOption --enable-libx264
 fi
 
-_check=(x265{,_config}.h libx265.a x265.pc)
+_check=(libx265.a x265.pc x265{,_config}.h)
 [[ $standalone = y || $av1an = y ]] && _check+=(bin-video/x265.exe)
 if { [[ $x265 != n ]] || { [[ $ffmpeg != no ]] && enabled libx265; }; } &&
     do_vcs "$SOURCE_REPO_X265"; then
@@ -2143,7 +2110,7 @@ else
 fi
 pc_exists x265 && sed -i 's|-lmingwex||g' "$(file_installed x265.pc)"
 
-_check=(xvid.h libxvidcore.a bin-video/xvid_encraw.exe)
+_check=(libxvidcore.a bin-video/xvid_encraw.exe xvid.h)
 if enabled libxvid && [[ $standalone = y ]] &&
     do_vcs "$SOURCE_REPO_XVID"; then
     do_pacman_install yasm
@@ -2164,7 +2131,7 @@ if enabled libxvid && [[ $standalone = y ]] &&
     do_checkIfExist
 fi
 
-_check=(ffnvcodec/nvEncodeAPI.h ffnvcodec.pc)
+_check=(ffnvcodec.pc ffnvcodec/nvEncodeAPI.h)
 if [[ $ffmpeg != no ]] && { enabled ffnvcodec ||
     ! disabled_any ffnvcodec autodetect || ! mpv_disabled cuda-hwaccel; } &&
     do_vcs "$SOURCE_REPO_FFNVCODEC" ffnvcodec; then
@@ -2273,9 +2240,9 @@ if [[ $uvg266 = y ]] &&
     do_checkIfExist
 fi
 
-_check=(vvenc/vvenc.h
-    libvvenc.{a,pc}
-    lib/cmake/vvenc/vvencConfig.cmake)
+_check=(libvvenc.{a,pc}
+    lib/cmake/vvenc/vvencConfig.cmake
+    vvenc/vvenc.h)
 if [[ $standalone = y || $vvenc = y ]]; then
     extracommands=(-DVVENC_LIBRARY_ONLY=OFF -DVVENC_INSTALL_FULLFEATURE_APP=ON)
     _check+=(bin-video/vvenc{,FF}app.exe)
@@ -2294,9 +2261,9 @@ else
 fi
 unset extracommands
 
-_check=(vvdec/vvdec.h
-    libvvdec.{a,pc}
-    lib/cmake/vvdec/vvdecConfig.cmake)
+_check=(libvvdec.{a,pc}
+    lib/cmake/vvdec/vvdecConfig.cmake
+    vvdec/vvdec.h)
 if [[ $standalone = y || $vvdec = y ]]; then
     extracommands=(-DVVDEC_LIBRARY_ONLY=OFF -DVVDEC_INSTALL_VVDECAPP=ON)
     _check+=(bin-video/vvdecapp.exe)
@@ -2338,15 +2305,7 @@ if [[ $ffmpeg != no ]] && enabled libxevd &&
     do_checkIfExist
 fi
 
-_check=(wels/codec_{api,ver}.h libopenh264.a openh264.pc)
-if [[ $ffmpeg != no ]] && enabled libopenh264 &&
-    do_vcs "$SOURCE_REPO_OPENH264"; then
-    do_uninstall "${_check[@]}"
-    do_mesoninstall video -Dtests=disabled
-    do_checkIfExist
-fi
-
-_check=(oapv/oapv.h liboapv.a oapv.pc)
+_check=(liboapv.a oapv.pc oapv/oapv.h)
 [[ $standalone = y ]] && _check+=(bin-video/oapv_app_{enc,dec}.exe)
 if [[ $ffmpeg != no ]] && enabled liboapv &&
     do_vcs "$SOURCE_REPO_OPENAPV"; then
@@ -2356,6 +2315,15 @@ if [[ $ffmpeg != no ]] && enabled liboapv &&
     do_cmakeinstall video -DOAPV_BUILD_SHARED_LIB=OFF "${extracommands[@]}"
     do_checkIfExist
     unset extracommands
+fi
+
+_check=(libopenh264.a openh264.pc wels/codec_api.h)
+if [[ $ffmpeg != no ]] && enabled libopenh264 && [[ $openh264 = source ]] &&
+    do_vcs "$SOURCE_REPO_OPENH264"; then
+    do_pacman_remove openh264
+    do_uninstall include/wels "$LOCALDESTDIR"/bin-video/libopenh264*.dll "${_check[@]}"
+    do_mesoninstall video -Dtests=disabled
+    do_checkIfExist
 fi
 
 _check=(avisynth/avisynth{,_c}.h
@@ -2369,19 +2337,20 @@ if [[ $ffmpeg != no ]] && enabled avisynth &&
     do_checkIfExist
 fi
 
-_check=(zmq.h zmq_utils.h libzmq.{a,pc})
+_check=(libzmq.{a,pc} zmq.h zmq_utils.h)
 if [[ $ffmpeg != no ]] && enabled libzmq &&
     do_vcs "$SOURCE_REPO_LIBZMQ"; then
     do_pacman_remove zeromq
     do_uninstall "${_check[@]}"
     do_cmakeinstall -DUNIX=OFF -DENABLE_{DRAFTS,CLANG}=OFF -DBUILD_{SHARED,TESTS}=OFF -DWITH_{DOCS,LIBBSD}=OFF
     grep_or_sed 'ZMQ_STATIC' "$LOCALDESTDIR/lib/pkgconfig/libzmq.pc" $'/^Cflags:/a\\\nCflags.private: -DZMQ_STATIC'
+    grep_or_sed pthread "$LOCALDESTDIR/lib/pkgconfig/libzmq.pc" 's/^Libs.private:.*/& -lpthread/'
     do_checkIfExist
 fi
 
 # This static shim resolves vulkan-1.dll at runtime
 _check=(libvulkan-1.a vulkan.pc vulkan/vulkan.h share/vulkan/registry/vk.xml)
-if { { [[ $ffmpeg != no ]] && enabled_any vulkan libplacebo; } ||
+if { [[ $vlc = y ]] || { [[ $ffmpeg != no ]] && enabled_any vulkan libplacebo; } ||
      { [[ $mpv != n ]] && ! mpv_disabled_any vulkan libplacebo; } } &&
     do_vcs "$SOURCE_REPO_VULKAN_SHIM"; then
     do_git_submodule
@@ -2396,7 +2365,7 @@ if { { [[ $ffmpeg != no ]] && enabled_any vulkan libplacebo; } ||
 fi
 
 # FFmpeg's swscale SPIR-V backend checks for installed SPIRV-Headers.
-_check=(spirv/unified1/spirv.h "$LOCALDESTDIR/share/pkgconfig/SPIRV-Headers.pc")
+_check=("$LOCALDESTDIR/share/pkgconfig/SPIRV-Headers.pc" spirv/unified1/spirv.h)
 if [[ $ffmpeg != no ]] && enabled vulkan &&
     do_vcs "$SOURCE_REPO_SPIRV_HEADERS"; then
     do_uninstall include/spirv
@@ -2409,7 +2378,7 @@ if [[ $exitearly = EE5 ]]; then
     exit 0
 fi
 
-_check=(spirv_cross/spirv_cross_c.h spirv-cross-c-shared.pc)
+_check=(spirv-cross-c-shared.pc spirv_cross/spirv_cross_c.h)
 if { [[ $mpv != n ]] ||
      { [[ $ffmpeg != no ]] && enabled libplacebo; } } &&
     do_vcs "$SOURCE_REPO_SPIRV_CROSS"; then
@@ -2423,7 +2392,7 @@ if { [[ $mpv != n ]] ||
     do_checkIfExist
 fi
 
-_check=(shaderc/shaderc.h libshaderc_combined.a shaderc.pc bin/glslc.exe)
+_check=(libshaderc_combined.a shaderc.pc bin/glslc.exe shaderc/shaderc.h)
 if { [[ $mpv != n ]] ||
      { [[ $ffmpeg != no ]] && enabled_any vulkan libplacebo; } } &&
     do_vcs "$SOURCE_REPO_SHADERC"; then
@@ -2524,6 +2493,35 @@ if [[ $ffmpeg != no ]]; then
         $'/^Cflags:/a\\\nCflags.private: -DCACA_STATIC\n/Requires:/s|[[:blank:]]*$| zlib|;s|[[:blank:]]+-lz||'
     enabled libmodplug && do_addOption --extra-cflags=-DMODPLUG_STATIC && do_pacman_install libmodplug
     enabled libopenjpeg && do_pacman_install openjpeg2
+    if enabled libopenh264 && [[ $openh264 != source ]]; then
+        do_uninstall q include/wels libopenh264.a openh264.pc
+        # We use msys2's package for the header and import library so we don't build it, for licensing reasons
+        do_pacman_install openh264
+        if [[ -f $MINGW_PREFIX/lib/libopenh264.dll.a.dyn ]]; then
+            # backup the static library
+            mv -f "$MINGW_PREFIX"/lib/libopenh264.a{,.bak}
+            # use the import library as a phony static library, as mpv doesn't look for .dll.a
+            mv -f "$MINGW_PREFIX"/lib/libopenh264.{dll.a.dyn,a}
+        fi
+        [[ -f $MINGW_PREFIX/lib/libopenh264.dll.a ]] && mv -f "$MINGW_PREFIX"/lib/libopenh264.{dll.,}a
+        _openh264_ver=$(pacman -Q "${MINGW_PACKAGE_PREFIX}-openh264" |
+            awk '{sub(/^[^:]*:/, "", $2); sub(/-[^-]*$/, "", $2); print $2}')
+        _openh264_dll=$(pacman -Qql "${MINGW_PACKAGE_PREFIX}-openh264" |
+            awk -F/ '/\/bin\/libopenh264[^/]*\.dll$/ {print $NF}')
+        [[ -n $_openh264_ver && -n $_openh264_dll ]] ||
+            do_exit_prompt "Could not determine the installed OpenH264 version or DLL filename."
+        if test_newer "$MINGW_PREFIX/bin/$_openh264_dll" "$LOCALDESTDIR/bin-video/$_openh264_dll" ||
+            ! get_dll_version "$LOCALDESTDIR/bin-video/$_openh264_dll" | grep -Fq "$_openh264_ver"; then
+            pushd "$LOCALDESTDIR/bin-video" >/dev/null || do_exit_prompt "Did you delete the bin-video folder?"
+            do_wget -c -r -q \
+                "https://ciscobinary.openh264.org/openh264-${_openh264_ver}-win64.dll.bz2" \
+                libopenh264.dll.bz2 &&
+                mv -f libopenh264.dll "$_openh264_dll"
+            popd >/dev/null || do_exit_prompt "Did you delete the previous folder?"
+        fi
+        rm -f "$LOCALDESTDIR/bin-video/libopenh264.dll.bz2"
+        unset _openh264_ver _openh264_dll
+    fi
     if enabled chromaprint; then
         do_pacman_remove fftw
         do_pacman_install chromaprint
@@ -2742,15 +2740,8 @@ if [[ $libheif != n ]] &&
         extracommands+=(-DWITH_VVENC=ON -DWITH_VVENC_PLUGIN=OFF)
     pc_exists "libvvdec" &&
         extracommands+=(-DWITH_VVDEC=ON -DWITH_VVDEC_PLUGIN=OFF)
-    pacman -Q $MINGW_PACKAGE_PREFIX-openh264 > /dev/null 2>&1 &&
+    { pc_exists "openh264" || pacman -Q $MINGW_PACKAGE_PREFIX-openh264 > /dev/null 2>&1; } &&
         extracommands+=(-DWITH_OpenH264_DECODER=ON -DWITH_OpenH264_DECODER_PLUGIN=OFF)
-
-    # don't fail on .dll.a not found because we hide it
-    # still need to make it link to static lib as it still wants to link to .dll.a and fails
-    # pacman -Q $MINGW_PACKAGE_PREFIX-openjpeg2 > /dev/null 2>&1 &&
-    #     sed -i 's/message(FATAL_ERROR "The imported target/message(WARNING "The imported target/' \
-    #     "$MINGW_PREFIX"/lib/cmake/openjpeg-2.5/OpenJPEGTargets.cmake &&
-    #     extracommands+=(-DWITH_OpenJPEG_{DE,EN}CODER=ON -DWITH_OpenJPEG_{DE,EN}CODER_PLUGIN=OFF)
 
     # linking difficulties
     pc_exists "rav1e" &&
@@ -2816,7 +2807,7 @@ if [[ $mpv != n ]] && pc_exists libavcodec libavformat libswscale libavfilter; t
         unset _ver
     fi
 
-    _check=(mujs.{h,pc} libmujs.a)
+    _check=(libmujs.a mujs.pc mujs.h)
     if ! mpv_disabled javascript &&
         do_vcs "$SOURCE_REPO_MUJS"; then
         do_patch "https://github.com/ccxvii/mujs/compare/master...1480c1:mujs:pkgconfig/prefix.patch" am
@@ -2921,7 +2912,7 @@ if [[ $cyanrip = y ]]; then
     do_pacman_install libcdio-paranoia jansson
     sed -ri 's;-R[^ ]*;;g' "$MINGW_PREFIX/lib/pkgconfig/libcdio.pc"
 
-    _check=(neon/ne_utils.h libneon.a neon.pc)
+    _check=(libneon.a neon.pc neon/ne_utils.h)
     if do_vcs "$SOURCE_REPO_NEON"; then
         do_patch "https://github.com/notroj/neon/pull/69.patch" am
         do_uninstall include/neon "${_check[@]}"
@@ -2931,7 +2922,7 @@ if [[ $cyanrip = y ]]; then
     fi
 
     _deps=(libneon.a libxml2.a)
-    _check=(musicbrainz5/mb5_c.h libmusicbrainz5{,cc}.{a,pc})
+    _check=(libmusicbrainz5{,cc}.{a,pc} musicbrainz5/mb5_c.h)
     if do_vcs "$SOURCE_REPO_LIBMUSICBRAINZ"; then
         do_patch "https://github.com/metabrainz/libmusicbrainz/compare/master...wiiaboo:libmusicbrainz:master.patch" am
         do_uninstall "${_check[@]}" include/musicbrainz5
@@ -3001,256 +2992,81 @@ if [[ $cyanrip = y ]]; then
     fi
 fi
 
-if [[ $vlc == y ]]; then
-    do_pacman_install lib{cddb,nfs,shout,samplerate,microdns,secret} \
-        a52dec taglib gtk3 lua perl
+if [[ $vlc = y ]] && pc_exists libavcodec libavformat libswscale; then
+    do_pacman_remove libebml libmatroska libspatialaudio
+    do_pacman_install qt6-static lua sqlite taglib libdvbpsi \
+        libtiff libwebp libjpeg-turbo glib2 graphite2
+    do_pacman_install -m bison flex
 
-    # Remove useless shell scripts file that causes errors when stdout is not a tty.
-    find "$MINGW_PREFIX/bin/" -name "luac" -delete
-
-    _check=("$DXSDK_DIR/fxc2.exe" "$DXSDK_DIR/d3dcompiler_47.dll")
-    if do_vcs "https://github.com/mozilla/fxc2.git"; then
+    _check=(bin/fxc.exe bin/d3dcompiler_47.dll)
+    if do_vcs "$SOURCE_REPO_FXC2"; then
         do_uninstall "${_check[@]}"
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/fxc2/0001-make-Vn-argument-as-optional-and-provide-default-var.patch" am
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/fxc2/0002-accept-windows-style-flags-and-splitted-argument-val.patch" am
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/fxc2/0004-Revert-Fix-narrowing-conversion-from-int-to-BYTE.patch" am
-        $CXX $CFLAGS -static -static-libgcc -static-libstdc++ -o "$DXSDK_DIR/fxc2.exe" fxc2.cpp -ld3dcompiler $LDFLAGS
-        cp -f "dll/d3dcompiler_47.dll" "$DXSDK_DIR/d3dcompiler_47.dll"
+        _mabs_fxc2=https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/fxc2
+        do_patch "$_mabs_fxc2/0001-make-Vn-argument-as-optional-and-provide-default-var.patch" am
+        do_patch "$_mabs_fxc2/0002-accept-windows-style-flags-and-splitted-argument-val.patch" am
+        do_patch "$_mabs_fxc2/0003-Revert-Fix-narrowing-conversion-from-int-to-BYTE.patch" am
+        do_patch "$_mabs_fxc2/0004-add-Fo-option-to-write-the-compiled-shader-to-a-bina.patch" am
+        log build $CXX $CXXFLAGS -static -o fxc.exe fxc2.cpp -ld3dcompiler $LDFLAGS
+        do_install fxc.exe dll/d3dcompiler_47.dll bin/
         do_checkIfExist
     fi
 
-    # Taken from https://code.videolan.org/videolan/vlc/blob/master/contrib/src/qt/AddStaticLink.sh
-    _add_static_link() {
-        local PRL_SOURCE=$LOCALDESTDIR/$2/lib$3.prl LIBS
-        [[ -f $PRL_SOURCE ]] || PRL_SOURCE=$LOCALDESTDIR/$2/$3.prl
-        [[ ! -f $PRL_SOURCE ]] && return 1
-        LIBS=$(sed -e "
-            /QMAKE_PRL_LIBS =/ {
-                s@QMAKE_PRL_LIBS =@@
-                s@$LOCALDESTDIR/lib@\${libdir}@g
-                s@\$\$\[QT_INSTALL_LIBS\]@\${libdir}@g
-                p
-            }
-            d" "$PRL_SOURCE" | grep -v QMAKE_PRL_LIBS_FOR_CMAKE)
-        sed -i.bak "
-            s# -l$1# -l$3 -l$1#
-            s#Libs.private:.*#& $LIBS -L\${prefix}/$2#
-            " "$LOCALDESTDIR/lib/pkgconfig/$1.pc"
-    }
-
-    _qt_version=5.15 # Version that vlc uses
-    # $PKG_CONFIG --exists Qt5{Core,Widgets,Gui,Quick{,Widgets,Controls2},Svg}
-
-    # Qt compilation takes ages.
-    export QMAKE_CXX=$CXX QMAKE_CC=$CC
-    export MSYS2_ARG_CONV_EXCL="--foreign-types="
-    _check=(bin/qmake.exe Qt5Core.pc Qt5Gui.pc Qt5Widgets.pc)
-    if do_vcs "https://github.com/qt/qtbase.git#branch=${_qt_version:=5.15}"; then
-        do_uninstall include/QtCore share/mkspecs "${_check[@]}"
-        # Enable ccache on !unix and use cygpath to fix certain issues
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/qtbase/0001-qtbase-mabs.patch" am
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/qt/0003-allow-cross-compilation-of-angle-with-wine.patch" am
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/qtbase/0003-Remove-wine-prefix-before-fxc2.patch" am
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/qt/0006-ANGLE-don-t-use-msvc-intrinsics-when-crosscompiling-.patch" am
-        do_patch "https://code.videolan.org/videolan/vlc/-/raw/master/contrib/src/qt/0009-Add-KHRONOS_STATIC-to-allow-static-linking-on-Windows.patch" am
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/qtbase/0006-qt_module.prf-don-t-create-libtool-if-not-unix.patch" am
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/qtbase/0007-qmake-Patch-win32-g-for-static-builds.patch" am
-        cp -f src/3rdparty/angle/src/libANGLE/{,libANGLE}Debug.cpp
-        grep_and_sed "src/libANGLE/Debug.cpp" src/angle/src/common/gles_common.pri \
-            "s#src/libANGLE/Debug.cpp#src/libANGLE/libANGLEDebug.cpp#g"
-
-        QT5Base_config=(
-            -prefix "$LOCALDESTDIR"
-            -datadir "$LOCALDESTDIR"
-            -archdatadir "$LOCALDESTDIR"
-            -opensource
-            -confirm-license
-            -release
-            -static
-            -platform "$(
-                case $CC in
-                *clang) echo win32-clang-g++ ;;
-                *) echo win32-g++ ;;
-                esac
-            )"
-            -make-tool make
-            -qt-{libjpeg,freetype,zlib}
-            -angle
-            -no-{shared,fontconfig,pkg-config,sql-sqlite,gif,openssl,dbus,vulkan,sql-odbc,pch,compile-examples,glib,direct2d,feature-testlib}
-            -skip qtsql
-            -nomake examples
-            -nomake tests
-        )
-        if [[ $strip == y ]]; then
-            QT5Base_config+=(-strip)
-        fi
-        if [[ $ccache == y ]]; then
-            QT5Base_config+=(-ccache)
-        fi
-        # can't use regular do_configure since their configure doesn't follow
-        # standard and uses single dash args
-        log "configure" ./configure "${QT5Base_config[@]}"
-
-        do_make
-        do_makeinstall
-
-        _add_static_link Qt5Gui plugins/imageformats qjpeg
-        grep_or_sed "QtGui/$(qmake -query QT_VERSION)/QtGui" "$LOCALDESTDIR/lib/pkgconfig/Qt5Gui.pc" \
-            "s;Cflags:.*;& -I\${includedir}/QtGui/$(qmake -query QT_VERSION)/QtGui;"
-        _add_static_link Qt5Gui plugins/platforms qwindows
-        _add_static_link Qt5Widgets plugins/styles qwindowsvistastyle
-
-        cat >> "$LOCALDESTDIR/mkspecs/win32-g++/qmake.conf" <<'EOF'
-CONFIG += static
-EOF
-        do_checkIfExist
-    fi
-
-    _deps=(Qt5Core.pc)
-    _check=(Qt5Quick.pc Qt5Qml.pc)
-    if do_vcs "https://github.com/qt/qtdeclarative.git#branch=$_qt_version"; then
-        do_uninstall "${_check[@]}"
-        do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/qtdeclarative/0001-features-hlsl_bytecode_header.prf-Use-DXSDK_DIR-for-.patch" am
-        git cherry-pick 0b9fcb829313d0eaf2b496bf3ad44e5628fa43b2 > /dev/null 2>&1 ||
-            git cherry-pick --abort
-        do_qmake
-        do_makeinstall
-        _add_static_link Qt5Quick qml/QtQuick.2 qtquick2plugin
-        _add_static_link Qt5Quick qml/QtQuick/Layouts qquicklayoutsplugin
-        _add_static_link Qt5Quick qml/QtQuick/Window.2 windowplugin
-        _add_static_link Qt5Qml qml/QtQml/Models.2 modelsplugin
-        do_checkIfExist
-    fi
-
-    _deps=(Qt5Core.pc)
-    _check=(Qt5Svg.pc)
-    if do_vcs "https://github.com/qt/qtsvg.git#branch=$_qt_version"; then
-        do_uninstall "${_check[@]}"
-        do_qmake
-        do_makeinstall
-        _add_static_link Qt5Svg plugins/iconengines qsvgicon
-        _add_static_link Qt5Svg plugins/imageformats qsvg
-        do_checkIfExist
-    fi
-
-    _deps=(Qt5Core.pc Qt5Quick.pc Qt5Qml.pc)
-    _check=("$LOCALDESTDIR/qml/QtGraphicalEffects/libqtgraphicaleffectsplugin.a")
-    if do_vcs "https://github.com/qt/qtgraphicaleffects.git#branch=$_qt_version"; then
-        do_uninstall "${_check[@]}"
-        do_qmake
-        do_makeinstall
-        _add_static_link Qt5QuickWidgets qml/QtGraphicalEffects qtgraphicaleffectsplugin
-        _add_static_link Qt5QuickWidgets qml/QtGraphicalEffects/private qtgraphicaleffectsprivate
-        do_checkIfExist
-    fi
-
-    _deps=(Qt5Core.pc Qt5Quick.pc Qt5Qml.pc)
-    _check=(Qt5QuickControls2.pc)
-    if do_vcs "https://github.com/qt/qtquickcontrols2.git#branch=$_qt_version"; then
-        do_uninstall "${_check[@]}"
-        do_qmake
-        do_makeinstall
-        _add_static_link Qt5QuickControls2 qml/QtQuick/Controls.2 qtquickcontrols2plugin
-        _add_static_link Qt5QuickControls2 qml/QtQuick/Templates.2 qtquicktemplates2plugin
-        do_checkIfExist
-    fi
-
-    _check=(libspatialaudio.a spatialaudio/Ambisonics.h spatialaudio.pc)
-    if do_vcs "https://github.com/videolabs/libspatialaudio.git"; then
-        do_uninstall include/spatialaudio "${_check[@]}"
-        do_cmakeinstall
-        do_checkIfExist
-    fi
-
-    _check=(libshout.{,l}a shout.pc shout/shout.h)
-    if do_vcs "https://gitlab.xiph.org/xiph/icecast-libshout.git" libshout; then
-        do_git_submodule
-        do_uninstall "${_check[@]}"
-        do_autoreconf
-        CFLAGS+=" -include ws2tcpip.h" do_separate_confmakeinstall --disable-examples LIBS="$($PKG_CONFIG --libs openssl)"
-        do_checkIfExist
-    fi
-
-    _check=(bin/protoc.exe libprotobuf{,-lite}.a protobuf{,-lite}.pc lib/cmake/protobuf/protobuf-config.cmake)
-    if do_vcs "https://github.com/protocolbuffers/protobuf.git"; then
-        do_uninstall include/google/protobuf lib{protobuf,protobuf-lite,protoc}.la "${_check[@]}"
-        do_cmakeinstall -DUNIX=OFF -DCMAKE_CXX_STANDARD=17 -Dprotobuf_BUILD_TESTS=OFF
-        do_checkIfExist
-    fi
-
-    _check=(pixman-1.pc libpixman-1.a pixman-1/pixman.h)
-    if do_vcs "https://gitlab.freedesktop.org/pixman/pixman.git"; then
-        do_uninstall include/pixman-1 libpixman-1.la "${_check[@]}"
-        do_mesoninstall -Dtests=disabled -Ddemos=disabled
-        do_checkIfExist
-    fi
-
-    _check=(libmedialibrary.a medialibrary.pc medialibrary/IAlbum.h)
-    if do_vcs "https://code.videolan.org/videolan/medialibrary.git"; then
-        do_uninstall include/medialibrary "${_check[@]}"
-        do_mesoninstall -Dtests=disabled -Dlibvlc=disabled
-        do_checkIfExist
-    fi
-
-    _check=(libthai.pc libthai.{,l}a thai/thailib.h)
-    if do_vcs "https://github.com/tlwg/libthai.git"; then
-        do_uninstall include/thai "${_check[@]}"
-        do_autogen
-        do_separate_confmakeinstall
-        do_checkIfExist
-    fi
-
-    _check=(libebml.a ebml/ebml_export.h libebml.pc lib/cmake/EBML/EBMLTargets.cmake)
-    if do_vcs "https://github.com/Matroska-Org/libebml.git"; then
+    _check=(libebml.a ebml/ebml_export.h libebml.pc)
+    if do_vcs "$SOURCE_REPO_LIBEBML"; then
         do_uninstall include/ebml lib/cmake/EBML "${_check[@]}"
         do_cmakeinstall
         do_checkIfExist
     fi
 
-    _check=(libmatroska.a libmatroska.pc matroska/KaxTypes.h lib/cmake/Matroska/MatroskaTargets.cmake)
-    if do_vcs "https://github.com/Matroska-Org/libmatroska.git"; then
+    _check=(libmatroska.a matroska/KaxTypes.h libmatroska.pc)
+    _deps=(libebml.a)
+    if do_vcs "$SOURCE_REPO_LIBMATROSKA"; then
         do_uninstall include/matroska lib/cmake/Matroska "${_check[@]}"
         do_cmakeinstall
+        grep_or_sed MATROSKA_STATIC_DEFINE "$LOCALDESTDIR/lib/pkgconfig/libmatroska.pc" 's/^Cflags:.*/& -DMATROSKA_STATIC_DEFINE/'
         do_checkIfExist
     fi
 
-    _check=("$LOCALDESTDIR"/vlc/bin/{{c,r}vlc,vlc.exe,libvlc.dll}
-            "$LOCALDESTDIR"/vlc/libexec/vlc/vlc-cache-gen.exe
-            "$LOCALDESTDIR"/vlc/lib/pkgconfig/libvlc.pc
-            "$LOCALDESTDIR"/vlc/include/vlc/libvlc_version.h)
-    if do_vcs "https://code.videolan.org/videolan/vlc.git"; then
-        do_uninstall bin/plugins lib/vlc "${_check[@]}"
-        _mabs_vlc=https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/vlc
-        do_patch "https://code.videolan.org/videolan/vlc/-/merge_requests/155.patch" am
-        do_patch "$_mabs_vlc/0001-modules-access-srt-Use-srt_create_socket-instead-of-.patch" am
-        do_patch "$_mabs_vlc/0002-modules-codec-libass-Use-ass_set_pixel_aspect-instea.patch" am
-        do_patch "$_mabs_vlc/0003-Use-libdir-for-plugins-on-msys2.patch" am
-        do_patch "$_mabs_vlc/0004-include-vlc_fixups.h-fix-iovec-is-redefined-errors.patch" am
-        do_patch "$_mabs_vlc/0005-include-vlc_common.h-fix-snprintf-and-vsnprintf-rede.patch" am
-        do_patch "$_mabs_vlc/0006-configure.ac-check-if-_WIN32_IE-is-already-defined.patch" am
-        do_patch "$_mabs_vlc/0007-modules-stream_out-rtp-don-t-redefine-E-defines.patch" am
-        do_patch "$_mabs_vlc/0008-include-vlc_codecs.h-don-t-redefine-WAVE_FORMAT_PCM.patch" am
-        do_patch "$_mabs_vlc/0009-modules-audio_filter-channel_mixer-spatialaudio-add-.patch" am
-        do_patch "$_mabs_vlc/0010-modules-access_output-don-t-put-lgpg-error-for-liveh.patch" am
-
-        do_autoreconf
-        # All of the disabled are because of multiple issues both on the installed libs and on vlc's side.
-        # Maybe set up vlc_options.txt
-
-        # Can't disable shared since vlc will error out. I don't think enabling static will really do anything for us other than breaking builds.
-        create_build_dir
-        config_path=".." do_configure \
-            --prefix="$LOCALDESTDIR/vlc" \
-            --sysconfdir="$LOCALDESTDIR/vlc/etc" \
-            --{build,host,target}="$MINGW_CHOST" \
-            --enable-{shared,avcodec,merge-ffmpeg,qt,nls} \
-            --disable-{static,dbus,fluidsynth,svgdec,aom,mod,ncurses,mpg123,notify,svg,secret,telx,ssp,lua,gst-decode,nvdec} \
-            --with-binary-version="MABS" BUILDCC="$CC" \
-            CFLAGS="$CFLAGS -DGLIB_STATIC_COMPILATION -DQT_STATIC -DGNUTLS_INTERNAL_BUILD -DLIBXML_CATALOG_ENABLED" \
-            LIBS="$($PKG_CONFIG --libs libcddb regex iconv) -lwsock32 -lws2_32 -lpthread -liphlpapi"
-        do_makeinstall
+    _check=(libspatialaudio.a spatialaudio.pc spatialaudio/Ambisonics.h)
+    if do_vcs "$SOURCE_REPO_SPATIALAUDIO"; then
+        do_uninstall include/spatialaudio "${_check[@]}"
+        do_mesoninstall
         do_checkIfExist
-        PATH="$LOCALDESTDIR/vlc/bin:$PATH" "$LOCALDESTDIR/vlc/libexec/vlc/vlc-cache-gen" "$LOCALDESTDIR/vlc/lib/plugins"
+    fi
+
+    _check=(libmedialibrary.a medialibrary.pc medialibrary/IMediaLibrary.h)
+    if do_vcs "$SOURCE_REPO_MEDIALIBRARY"; then
+        do_uninstall include/medialibrary "${_check[@]}"
+        do_mesoninstall -D{libvlc,tests}=disabled
+        do_checkIfExist
+    fi
+
+    _check=(vlc/{vlc,vlc-cache-gen}.exe vlc/lib{vlc,vlccore}.dll vlc/plugins/plugins.dat)
+    _deps=(libavcodec.pc libmatroska.a libspatialaudio.a medialibrary.pc bin/fxc.exe)
+    if do_vcs "$SOURCE_REPO_VLC"; then
+        do_uninstall vlc
+        _mabs_vlc=https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/vlc
+        do_patch "$_mabs_vlc/0001-qt-meson-fix-the-QT_INSTALL_BINS-lookup.patch" am
+        do_patch "$_mabs_vlc/0002-qt-meson-add-the-qtconf-option.patch" am
+        do_patch "$_mabs_vlc/0003-qt-get-QRhiImplementation-without-a-patched-Qt.patch" am
+        _qt=$(cygpath -m "$MINGW_PREFIX/qt6-static") _qtconf=$(cygpath -m "$PWD")/qt.conf
+        printf '%s\n' '[Paths]' "Prefix=$_qt" Headers=include/qt6 {Arch,Host,}Data=share/qt6 \
+            {Host,}LibraryExecutables=share/qt6/bin Plugins=share/qt6/plugins \
+            QmlImports=share/qt6/qml Translations=share/qt6/translations > qt.conf
+        printf '%s\n' '[binaries]' "qmake6 = ['$_qt/bin/qmake6.exe', '-qtconf', '$_qtconf']" > qt6.ini
+        do_wget -c -r -q "https://raw.githubusercontent.com/qt/qtbase/v$("$_qt/bin/qmake6.exe" -query QT_VERSION)/src/3rdparty/D3D12MemoryAllocator/D3D12MemAlloc.h" \
+            modules/gui/qt/D3D12MemAlloc.h
+        _cxxlib=-l:libstdc++.a
+        [[ $CC = *clang ]] && _cxxlib=-l:libc++.a
+        C_INCLUDE_PATH=$(cygpath -m "$LOCALDESTDIR/include") \
+        CFLAGS+=" -DGNUTLS_INTERNAL_BUILD" \
+        LDFLAGS+=" -L$(cygpath -m "$LOCALDESTDIR/lib") -liconv $_cxxlib" \
+            do_mesoninstall --prefix="$LOCALDESTDIR/vlc" --default-library=shared --native-file="$(cygpath -m "$PWD")/qt6.ini" \
+            -D{tests,ncurses,nsis,wix}=disabled -Dqt=enabled -Dqtconf="$_qtconf" -Dmerge-ffmpeg=true
+        find "$LOCALDESTDIR/vlc/plugins" -name '*.dll.a' -delete
+        log cachegen "$LOCALDESTDIR/vlc/vlc-cache-gen.exe" "$LOCALDESTDIR/vlc/plugins"
+        do_checkIfExist
+        unset _qt _qtconf _cxxlib
     fi
 fi
 

@@ -128,7 +128,7 @@
 --enable-vapoursynth
 --enable-vulkan
 #--enable-whisper
+--enable-libopenh264
 
 # Full plus options that add shared dependencies
---enable-libopenh264
 --enable-opencl

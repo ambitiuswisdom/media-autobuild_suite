@@ -49,7 +49,7 @@ For information about the compiler environment see the wiki, there you also have
         - schannel with gmp (MSYS2 package)
             - enabled by default if openssl, libtls, mbedtls or gnutls aren't enabled
             - gmp can be switched by gcrypt (MSYS2 package) with --enable-gcrypt
-        - sdl2 (git, SDL2 branch) (needed for ffplay)
+        - sdl2 (sdl2-compat git, statically linked with SDL3 git) (needed for ffplay)
             - enabled by default, use --disable-sdl2 if unneeded
         - zlib (see the zlib variants under other tools)
     - Zeranoe-emulating build (in addition to Light)
@@ -90,7 +90,7 @@ For information about the compiler environment see the wiki, there you also have
         - libtwolame (MSYS2 package)
         - libvidstab (git)
         - libvmaf (git)
-        - libvo-amrwbenc (0.1.3)
+        - libvo-amrwbenc (git)
         - libwebp (git)
         - libxml2 (git)
         - libxvid (MSYS2 package)
@@ -132,11 +132,12 @@ For information about the compiler environment see the wiki, there you also have
         - liblc3 (git)
         - liblcevc-dec (git)
         - liblensfun (git)
-            - disabled by default
         - libmodplug (MSYS2 package)
         - libmpeghdec (git)
             - needs non-free license
         - liboapv (git)
+        - libopenh264 (git)
+            - only when compiling from source, which removes the royalty coverage in [Cisco's binary license](https://www.openh264.org/BINARY_LICENSE.txt)
         - libplacebo (git)
         - libqrencode (git)
         - libquirc (git)
@@ -167,6 +168,7 @@ For information about the compiler environment see the wiki, there you also have
     - Full shared dependencies (in addition to Full)
         - libopenh264 (official binaries)
             - disabled by default
+            - OpenH264 Video Codec provided by Cisco Systems, Inc.
         - opencl (headers and import definitions from Khronos git)
             - requires OpenCL.dll and an OpenCL implementation at runtime
 
@@ -250,7 +252,11 @@ For information about the compiler environment see the wiki, there you also have
     - svt-vp9 (git)
     - tesseract (git)
     - uvg266 (git)
-    - vlc (git) (broken)
+    - vlc (git)
+        - libebml & libmatroska (git)
+        - libspatialaudio (git)
+        - medialibrary (git)
+        - qt6-static (MSYS2 package)
     - vvenc & vvdec (git)
     - vorbis-tools (git)
     - vpx (VP8 and VP9 8, 10 and 12 bit) (git)
@@ -263,11 +269,9 @@ For information about the compiler environment see the wiki, there you also have
         - minizip, miniunzip (git)
     - zlib (Chromium fork, git)
         - minizip, minigzip (git)
-    - zlib (Cloudflare fork, git)
-        - minigzip (git)
     - zlib-ng (git)
         - minizip, minigzip (minizip-ng, git)
-    - zlib-rs (git)
+    - zlib-rs (git) [Unstable, known issues]
 
 --------
 

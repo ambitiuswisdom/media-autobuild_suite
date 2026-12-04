@@ -30,6 +30,7 @@ SOURCE_REPO_FONTCONFIG=https://gitlab.freedesktop.org/fontconfig/fontconfig.git#
 SOURCE_REPO_FREETYPE=https://github.com/freetype/freetype.git#tag=LATEST
 SOURCE_REPO_FREI0R=https://github.com/dyne/frei0r.git
 SOURCE_REPO_FRIBIDI=https://github.com/fribidi/fribidi.git
+SOURCE_REPO_FXC2=https://github.com/mozilla/fxc2.git
 SOURCE_REPO_GIFSKI=https://github.com/ImageOptim/gifski.git
 SOURCE_REPO_GPAC=https://github.com/gpac/gpac.git
 SOURCE_REPO_HARFBUZZ=https://github.com/harfbuzz/harfbuzz.git
@@ -51,6 +52,7 @@ SOURCE_REPO_LIBBMX=https://github.com/bbc/bmx.git
 SOURCE_REPO_LIBDE265=https://github.com/strukturag/libde265.git
 SOURCE_REPO_LIBDVDNAV=https://code.videolan.org/videolan/libdvdnav.git
 SOURCE_REPO_LIBDVDREAD=https://code.videolan.org/videolan/libdvdread.git
+SOURCE_REPO_LIBEBML=https://github.com/Matroska-Org/libebml.git#branch=v1.x
 SOURCE_REPO_LIBGLUT=https://github.com/dcnieho/FreeGLUT.git
 SOURCE_REPO_LIBGME=https://github.com/libgme/game-music-emu.git
 SOURCE_REPO_LIBHEIF=https://github.com/strukturag/libheif.git
@@ -59,6 +61,7 @@ SOURCE_REPO_LIBJXL=https://github.com/libjxl/libjxl.git
 SOURCE_REPO_LIBKVAZAAR=https://github.com/ultravideo/kvazaar.git
 SOURCE_REPO_LIBLC3=https://github.com/google/liblc3.git
 SOURCE_REPO_LIBLSMASH=https://github.com/vimeo/l-smash.git
+SOURCE_REPO_LIBMATROSKA=https://github.com/Matroska-Org/libmatroska.git#branch=v1.x
 SOURCE_REPO_LIBMEDIAINFO=https://github.com/MediaArea/MediaInfoLib.git
 SOURCE_REPO_LIBMUSICBRAINZ=https://github.com/metabrainz/libmusicbrainz.git
 SOURCE_REPO_LIBMYSOFA=https://github.com/hoene/libmysofa.git
@@ -68,6 +71,7 @@ SOURCE_REPO_LIBOPUSENC=https://github.com/xiph/libopusenc.git
 SOURCE_REPO_LIBPLACEBO=https://code.videolan.org/videolan/libplacebo.git
 SOURCE_REPO_LIBQRENCODE=https://github.com/fukuchi/libqrencode.git
 SOURCE_REPO_LIBPNG=https://github.com/pnggroup/libpng.git#branch=libpng16
+SOURCE_REPO_LIBPSL=https://github.com/rockdaboot/libpsl.git
 SOURCE_REPO_LIBRAV1E=https://github.com/xiph/rav1e.git
 SOURCE_REPO_LIBRESSL=https://github.com/libressl-portable/portable.git#tag=LATEST
 SOURCE_REPO_LIBRIST=https://code.videolan.org/rist/librist.git
@@ -86,6 +90,7 @@ SOURCE_REPO_LIBZMQ=https://github.com/zeromq/libzmq.git
 SOURCE_REPO_LUAJIT=https://github.com/LuaJIT/LuaJIT.git
 SOURCE_REPO_MABS=https://github.com/m-ab-s/media-autobuild_suite.git
 SOURCE_REPO_MEDIAINFO=https://github.com/MediaArea/MediaInfo.git
+SOURCE_REPO_MEDIALIBRARY=https://code.videolan.org/videolan/medialibrary.git#branch=0.14.x
 SOURCE_REPO_MINIZIPNG=https://github.com/zlib-ng/minizip-ng.git
 SOURCE_REPO_MPEGHDEC=https://github.com/Fraunhofer-IIS/mpeghdec.git
 SOURCE_REPO_MPV=https://github.com/mpv-player/mpv.git
@@ -102,12 +107,14 @@ SOURCE_REPO_OPUSFILE=https://github.com/xiph/opusfile.git
 SOURCE_REPO_QUIRC=https://github.com/dlbeer/quirc.git
 SOURCE_REPO_RIPGREP=https://github.com/BurntSushi/ripgrep.git
 SOURCE_REPO_RUBBERBAND=https://github.com/breakfastquay/rubberband.git
-SOURCE_REPO_SDL2=https://github.com/libsdl-org/SDL.git#SDL2
+SOURCE_REPO_SDL=https://github.com/libsdl-org/SDL.git
+SOURCE_REPO_SDL2_COMPAT=https://github.com/libsdl-org/sdl2-compat.git
 SOURCE_REPO_SHADERC=https://github.com/google/shaderc.git
-SOURCE_REPO_SHINE=https://github.com/toots/shine.git#commit=ab5e3526b64af1a2eaa43aa6f441a7312e013519
+SOURCE_REPO_SHINE=https://github.com/toots/shine.git
 SOURCE_REPO_SNDFILE=https://github.com/libsndfile/libsndfile.git
 SOURCE_REPO_SOX=https://git.code.sf.net/p/sox/code
 SOURCE_REPO_SOX_NG=https://codeberg.org/sox_ng/sox_ng.git
+SOURCE_REPO_SPATIALAUDIO=https://github.com/videolabs/libspatialaudio.git
 SOURCE_REPO_SPEEX=https://github.com/xiph/speex.git
 SOURCE_REPO_SPIRV_CROSS=https://github.com/KhronosGroup/SPIRV-Cross.git
 SOURCE_REPO_SPIRV_HEADERS=https://github.com/KhronosGroup/SPIRV-Headers.git
@@ -121,6 +128,8 @@ SOURCE_REPO_UAVS3D=https://github.com/uavs3/uavs3d.git
 SOURCE_REPO_URIPARSER=https://github.com/uriparser/uriparser.git
 SOURCE_REPO_UVG266=https://github.com/ultravideo/uvg266.git
 SOURCE_REPO_VIDSTAB=https://github.com/georgmartius/vid.stab.git
+SOURCE_REPO_VLC=https://code.videolan.org/videolan/vlc.git
+SOURCE_REPO_VOAMRWBENC=https://git.code.sf.net/p/opencore-amr/vo-amrwbenc
 SOURCE_REPO_VORBIS_TOOLS=https://github.com/xiph/vorbis-tools.git
 SOURCE_REPO_VPX=https://chromium.googlesource.com/webm/libvpx
 SOURCE_REPO_VULKAN_SHIM=https://github.com/BtbN/Vulkan-Shim-Loader.git
@@ -136,7 +145,6 @@ SOURCE_REPO_XVID=https://github.com/m-ab-s/xvid.git
 SOURCE_REPO_ZIMG=https://github.com/sekrit-twc/zimg.git
 SOURCE_REPO_ZLIB=https://github.com/madler/zlib.git
 SOURCE_REPO_ZLIBCHROMIUM=https://chromium.googlesource.com/chromium/src/third_party/zlib
-SOURCE_REPO_ZLIBCLOUDFLARE=https://github.com/cloudflare/zlib.git
 SOURCE_REPO_ZLIBNG=https://github.com/zlib-ng/zlib-ng.git
 SOURCE_REPO_ZLIBRS=https://github.com/trifectatechfoundation/zlib-rs.git
 SOURCE_REPO_ZVBI=https://github.com/zapping-vbi/zvbi.git

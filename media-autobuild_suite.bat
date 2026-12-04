@@ -122,13 +122,13 @@ libwebp libxml2 libxvid libzimg #mbedtls openssl version3
 :: options also available with the suite
 set ffmpeg_options_full=audiotoolbox cairo chromaprint #cuda-nvcc decklink frei0r ladspa lcms2 ^
 libaribb24 libaribcaption libastcenc libbs2b libcaca libcdio libcodec2 libcurl libdavs2 libdvdnav ^
-libdvdread libfdk-xhe-aac libflite libfribidi libgme libilbc libjxl libkvazaar liblc3 liblcevc-dec #liblensfun ^
+libdvdread libfdk-xhe-aac libflite libfribidi libgme libilbc libjxl libkvazaar liblc3 liblcevc-dec liblensfun ^
 libmodplug libmpeghdec liboapv libplacebo libqrencode libquirc librist #librtmp librubberband libssh ^
 libsvthevc libsvtjpegxs libsvtvp9 libtesseract libuavs3d libvvdec libvvenc libxavs libxavs2 ^
 libxevd libxeve libzmq libzvbi openal vapoursynth vulkan whisper
 
 :: options also available with the suite that add shared dependencies
-set ffmpeg_options_full_shared=#libopenh264 opencl
+set ffmpeg_options_full_shared=opencl
 
 :: built-ins
 set mpv_options_builtin="#-Dcplayer=true" #manpage-build #lua #javascript ^
@@ -143,11 +143,11 @@ set mpv_options_full=dvdnav cdda #egl-angle #html-build ^
 #pdf-build openal sdl2-gamepad sdl2-audio sdl2-video
 
 set iniOptions=license2 vpx2 x2643 x2653 other265 flac fdkaac mediainfo ^
-soxB ffmpegB2 ffmpegUpdate ffmpegChoice ffmpegKeepLegacyOpts mp4box rtmpdump mpv ^
+soxB ffmpegB2 ffmpegUpdate ffmpegChoice ffmpegKeepLegacyOpts openh264 mp4box rtmpdump mpv ^
 cores deleteSource strip pack logging bmx standalone updateSuite av1an aom faac exhale ^
 curl cyanrip2 rav1e ripgrep dav1d libavif libheif uvg266 jq dssim gifski avs2 dovitool ^
 hdr10plustool timeStamp noMintty ccache svthevc svtav1 svtvp9 xvc jo vlc CC jpegxl jpegli vvenc vvdec ^
-zlib ffmpegPath pkgUpdateTime
+zlib2 ffmpegPath pkgUpdateTime pacmanMirror
 @rem re-add autouploadlogs if we find some way to upload to github directly instead
 
 set deleteIni=0
@@ -820,8 +820,8 @@ if [0]==[%ffmpegB2INI%] (
     echo. compiled shared so they take less space. Currently broken if libass or libass
     echo. dependees are enabled.
     echo. Option 6 produces static and shared ffmpeg and ffmpeg libs where the static
-    echo. one includes only strictly static dependencies (opencl, libopenh264 are
-    echo. hard disabled.^)
+    echo. one includes only strictly static dependencies (opencl and libopenh264 from
+    echo. Cisco's binary are hard disabled.^)
     echo.
     echo -------------------------------------------------------------------------------
     echo -------------------------------------------------------------------------------
@@ -906,6 +906,33 @@ if %buildffmpegUp%==3 set "ffmpegUpdate=onlyFFmpeg"
 if %buildffmpegUp% GTR 3 GOTO ffmpegUp
 if %deleteINI%==1 echo.ffmpegUpdate=^%buildffmpegUp%>>%ini%
 
+:openh264
+if [0]==[%openh264INI%] (
+    echo -------------------------------------------------------------------------------
+    echo -------------------------------------------------------------------------------
+    echo.
+    echo. How to get OpenH264 for libopenh264?
+    echo. 1 = Download Cisco's binary [recommended]
+    echo. 2 = Compile from source
+    echo.
+    echo. Cisco's binary is a shared library covered by Cisco's H.264 patent license,
+    echo. see https://www.openh264.org/BINARY_LICENSE.txt
+    echo. Compiling from source links it statically and enables it in the full options,
+    echo. but this royalty coverage no longer applies.
+    echo.
+    echo. OpenH264 Video Codec provided by Cisco Systems, Inc.
+    echo.
+    echo -------------------------------------------------------------------------------
+    echo -------------------------------------------------------------------------------
+    set /P buildopenh264="OpenH264: "
+) else set buildopenh264=%openh264INI%
+
+if "%buildopenh264%"=="" GOTO openh264
+if %buildopenh264%==1 set "openh264=binary"
+if %buildopenh264%==2 set "openh264=source"
+if %buildopenh264% GTR 2 GOTO openh264
+if %deleteINI%==1 echo.openh264=^%buildopenh264%>>%ini%
+
 :ffmpegChoice
 if [0]==[%ffmpegChoiceINI%] (
     echo -------------------------------------------------------------------------------
@@ -948,8 +975,10 @@ if %buildffmpegChoice%==1 (
             echo.
             echo.# Full
             call :writeFFmpegOption %ffmpeg_options_full%
+            if "%openh264%"=="source" call :writeFFmpegOption libopenh264
             echo.
             echo.# Full plus options that add shared dependencies
+            if not "%openh264%"=="source" call :writeFFmpegOption #libopenh264
             call :writeFFmpegOption %ffmpeg_options_full_shared%
             )>%build%\ffmpeg_options.txt
         echo -------------------------------------------------------------------------------
@@ -1073,13 +1102,11 @@ if [0]==[%vlcINI%] (
     echo -------------------------------------------------------------------------------
     echo.
     echo. Build VLC media player?
-    echo. Takes a long time because of qt5 and wouldn't recommend it if you
-    echo. don't have ccache enabled.
     echo. 1 = Yes
     echo. 2 = No
     echo.
-    echo. Note: compilation of VLC is currently broken, do not enable unless you know
-    echo. what you are doing.
+    echo. Note: VLC is only built together with FFmpeg and needs the qt6-static
+    echo. package from MSYS2, which takes about 3 GB.
     echo.
     echo -------------------------------------------------------------------------------
     echo -------------------------------------------------------------------------------
@@ -1332,34 +1359,32 @@ if %buildhdr10plustool% GTR 2 GOTO hdr10plustool
 if %deleteINI%==1 echo.hdr10plustool=^%buildhdr10plustool%>>%ini%
 
 :zlib
-if [0]==[%zlibINI%] (
+if [0]==[%zlib2INI%] (
     echo -------------------------------------------------------------------------------
     echo -------------------------------------------------------------------------------
     echo.
     echo. Build zlib?
     echo. 1 = Yes, build zlib
     echo. 2 = Yes, build zlib (Chromium fork^)
-    echo. 3 = Yes, build zlib (Cloudflare fork^)
-    echo. 4 = Yes, build zlib-ng
-    echo. 5 = Yes, build zlib-rs
-    echo. 6 = No, use msys2 package when needed [Recommended]
+    echo. 3 = Yes, build zlib-ng
+    echo. 4 = Yes, build zlib-rs [Unstable, known issues]
+    echo. 5 = No, use msys2 package when needed [Recommended]
     echo.
     echo. If "standalone=y", then minizip will be built alongside zlib.
     echo.
     echo -------------------------------------------------------------------------------
     echo -------------------------------------------------------------------------------
     set /P buildzlib="Build zlib: "
-) else set buildzlib=%zlibINI%
+) else set buildzlib=%zlib2INI%
 
 if "%buildzlib%"=="" GOTO zlib
 if %buildzlib%==1 set "zlib=y"
 if %buildzlib%==2 set "zlib=chromium"
-if %buildzlib%==3 set "zlib=cloudflare"
-if %buildzlib%==4 set "zlib=ng"
-if %buildzlib%==5 set "zlib=rs"
-if %buildzlib%==6 set "zlib=n"
-if %buildzlib% GTR 6 GOTO zlib
-if %deleteINI%==1 echo.zlib=^%buildzlib%>>%ini%
+if %buildzlib%==3 set "zlib=ng"
+if %buildzlib%==4 set "zlib=rs"
+if %buildzlib%==5 set "zlib=n"
+if %buildzlib% GTR 5 GOTO zlib
+if %deleteINI%==1 echo.zlib2=^%buildzlib%>>%ini%
 
 :CC
 if [0]==[%CCINI%] (
@@ -1623,6 +1648,25 @@ if %noMinttyF%==2 set "noMintty=n"
 if %noMinttyF% GTR 2 GOTO noMintty
 if %deleteINI%==1 echo.noMintty=^%noMinttyF%>>%ini%
 
+:pacmanMirror
+if [0]==[%pacmanMirrorINI%] (
+    echo -------------------------------------------------------------------------------
+    echo -------------------------------------------------------------------------------
+    echo.
+    echo. Pacman mirror to use?
+    echo. Enter the base URL that has the msys and mingw folders,
+    echo. or leave it empty to use the default MSYS2 mirror list.
+    echo.
+    echo. Example: https://repo.msys2.org
+    echo.
+    echo -------------------------------------------------------------------------------
+    echo -------------------------------------------------------------------------------
+    set "pacmanMirror="
+    set /P pacmanMirror="Pacman mirror: "
+) else set "pacmanMirror=%pacmanMirrorINI%"
+
+if %deleteINI%==1 echo.pacmanMirror=%pacmanMirror%>>%ini%
+
 rem pkgUpdateTime
 if [0]==[%pkgUpdateTimeINI%] (
     set pkgUpdateTime=86400
@@ -1684,6 +1728,12 @@ if not exist "%instdir%\msys64\msys2_shell.cmd" (
     )
 )
 
+rem setMirror
+if defined pacmanMirror (
+    echo.Server = %pacmanMirror%/msys/$arch/>"%instdir%\msys64\etc\pacman.d\mirrorlist.msys"
+    echo.Server = %pacmanMirror%/mingw/$repo/>"%instdir%\msys64\etc\pacman.d\mirrorlist.mingw"
+)
+
 rem getMintty
 set "bash=%instdir%\msys64\usr\bin\bash.exe"
 set "PATH=%instdir%\msys64\opt\bin;%instdir%\msys64\usr\bin;%PATH%"
@@ -1736,8 +1786,7 @@ set "fstab=%instdir%\msys64\etc\fstab"
 if exist %fstab%. (
     findstr trunk %fstab% >nul 2>&1 || set "removefstab=yes"
     for /f "tokens=1 delims= " %%a in ('findstr trunk %fstab%') do if not [%%a]==[%instdir%\] set "removefstab=yes"
-    findstr local32 %fstab% >nul 2>&1 && set "removefstab=yes"
-    findstr clang32 %fstab% >nul 2>&1 && set "removefstab=yes"
+    findstr /c:" /mingw32 " /c:" /mingw64 " %fstab% >nul 2>&1 && set "removefstab=yes"
 ) else set removefstab=yes
 
 if not [%removefstab%]==[no] (
@@ -1752,8 +1801,6 @@ if not [%removefstab%]==[no] (
         echo.
         echo.%instdir%\ /trunk ntfs binary,posix=0,noacl,user 0 0
         echo.%instdir%\build\ /build ntfs binary,posix=0,noacl,user 0 0
-        echo.%instdir%\msys64\mingw32\ /mingw32 ntfs binary,posix=0,noacl,user 0 0
-        echo.%instdir%\msys64\mingw64\ /mingw64 ntfs binary,posix=0,noacl,user 0 0
         echo.%instdir%\msys64\ucrt64\ /ucrt64 ntfs binary,posix=0,noacl,user 0 0
         echo.%instdir%\msys64\clang64\ /clang64 ntfs binary,posix=0,noacl,user 0 0
         echo.%instdir%\local64\ /local64 ntfs binary,posix=0,noacl,user 0 0
@@ -1803,10 +1850,8 @@ if not exist %instdir%\msys64\usr\bin\make.exe (
     (
         echo.echo -ne "\033]0;install base system\007"
         echo.msysbasesystem="$(cat /etc/pac-base.pk | tr '\n\r' '  ')"
-        echo.[[ "$(uname)" = *6.1* ]] ^&^& nargs="-n 4"
-        echo.echo $msysbasesystem ^| xargs $nargs pacman -Sw --noconfirm --ask=20 --needed
-        echo.echo $msysbasesystem ^| xargs $nargs pacman -S --noconfirm --ask=20 --needed
-        echo.echo $msysbasesystem ^| xargs $nargs pacman -D --asexplicit
+        echo.for i in 1 2 3; do pacman -S --noconfirm --ask=20 --needed $msysbasesystem ^&^& break; done
+        echo.pacman -D --asexplicit $msysbasesystem
         echo.sleep ^3
         echo.exit
     )>%build%\pacman.sh
@@ -1872,11 +1917,13 @@ if defined needsupdate (
     powershell -noprofile -command "[datetimeoffset]::now.tounixtimeseconds()" > %instdir%\build\updated.log
 )
 
+set "corepkgs=bash pacman msys2-runtime"
+if exist "%build%\update_core" for /f "usebackq delims=" %%a in ("%build%\update_core") do set "corepkgs=%%a"
 if exist "%build%\update_core" (
     echo.-------------------------------------------------------------------------------
     echo.critical updates
     echo.-------------------------------------------------------------------------------
-    pacman -S --needed --noconfirm --ask=20 --asdeps bash pacman msys2-runtime
+    pacman -S --needed --noconfirm --ask=20 --asdeps %corepkgs%
     del "%build%\update_core"
 )
 
@@ -1906,7 +1953,7 @@ endlocal & (
 set compileArgs=--suite=yes --cpuCount=%cpuCount% ^
 --deleteSource=%deleteSource% --mp4box=%mp4box% --vpx=%vpx2% --x264=%x264% --x265=%x265% ^
 --other265=%other265% --flac=%flac% --fdkaac=%fdkaac% --mediainfo=%mediainfo% --sox=%sox% ^
---ffmpeg=%ffmpeg% --ffmpegUpdate=%ffmpegUpdate% --ffmpegChoice=%ffmpegChoice% --ffmpegKeepLegacyOpts=%ffmpegKeepLegacyOpts% ^
+--ffmpeg=%ffmpeg% --ffmpegUpdate=%ffmpegUpdate% --ffmpegChoice=%ffmpegChoice% --ffmpegKeepLegacyOpts=%ffmpegKeepLegacyOpts% --openh264=%openh264% ^
 --mpv=%mpv% --libmpv=%libmpv% --license=%license2%  --stripping=%stripFile% --packing=%packFile% --rtmpdump=%rtmpdump% ^
 --logging=%logging% --bmx=%bmx% --standalone=%standalone% --aom=%aom% --faac=%faac% --exhale=%exhale% ^
 --curl=%curl% --cyanrip=%cyanrip% --rav1e=%rav1e% --ripgrep=%ripgrep% --dav1d=%dav1d% ^
@@ -2115,9 +2162,7 @@ if %CC%==clang (
 )
 (
     echo.printf '\033]0;install 64-bit compiler\007'
-    echo.[[ "$(uname)" = *6.1* ]] ^&^& nargs="-n 4"
-    echo.sed 's/^^/%prefix%/g' /etc/pac-mingw.pk ^| xargs $nargs pacman -Sw --noconfirm --ask=20 --needed
-    echo.sed 's/^^/%prefix%/g' /etc/pac-mingw.pk ^| xargs $nargs pacman -S --noconfirm --ask=20 --needed
+    echo.for i in 1 2 3; do sed 's/^^/%prefix%/g' /etc/pac-mingw.pk ^| xargs pacman -S --noconfirm --ask=20 --needed ^&^& break; done
     echo.sleep 3
     echo.exit
 )>%build%\mingw.sh
