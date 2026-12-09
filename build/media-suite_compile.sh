@@ -1575,7 +1575,7 @@ if { [[ $rav1e = y ]] || [[ $libavif = y ]] || enabled librav1e; } &&
 
     do_checkIfExist
     # add allow-multiple-definition to the .pc file to fix linking with other rust libraries
-    sed -i 's/Libs.private:.*/& -Wl,--allow-multiple-definition/' "$LOCALDESTDIR/lib/pkgconfig/rav1e.pc" >/dev/null 2>&1
+    # sed -i 's/Libs.private:.*/& -Wl,--allow-multiple-definition/' "$LOCALDESTDIR/lib/pkgconfig/rav1e.pc" >/dev/null 2>&1
 fi
 
 _check=(libSvtAv1Enc.a SvtAv1Enc.pc)
