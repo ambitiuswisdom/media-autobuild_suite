@@ -97,6 +97,7 @@
 --enable-libgme
 --enable-libilbc
 --enable-libjxl
+--enable-libklvanc
 --enable-libkvazaar
 --enable-liblc3
 --enable-liblcevc-dec
@@ -104,10 +105,14 @@
 --enable-libmodplug
 --enable-libmpeghdec
 --enable-liboapv
+--enable-libopencolorio
+#--enable-libopencv
 --enable-libplacebo
 --enable-libqrencode
 --enable-libquirc
+--enable-librabbitmq
 --enable-librist
+#--enable-librsvg
 #--enable-librtmp
 --enable-librubberband
 --enable-libssh
@@ -124,7 +129,9 @@
 --enable-libxeve
 --enable-libzmq
 --enable-libzvbi
+--enable-lv2
 --enable-openal
+#--enable-vaapi
 --enable-vapoursynth
 --enable-vulkan
 #--enable-whisper
