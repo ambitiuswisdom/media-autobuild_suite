@@ -105,7 +105,7 @@ For information about the compiler environment see the wiki, there you also have
             - needs non-free license
             - disabled by default
             - disabled if cuda-llvm is enabled
-        - decklink (12.5.1)
+        - decklink (16.6)
             - needs non-free license
         - frei0r (git)
         - ladspa (MSYS2 package)
@@ -207,7 +207,7 @@ For information about the compiler environment see the wiki, there you also have
     - jpeg-xl tools (git)
     - jq (git)
     - kvazaar (git)
-    - lame (3.100)
+    - lame (4.1)
     - libaacs (git) (shared)
     - libavif (git) with following encoders/decoders:
         - aom (enc/dec)
