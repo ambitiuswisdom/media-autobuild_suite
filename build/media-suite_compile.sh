@@ -563,8 +563,17 @@ if [[ $mediainfo = y || $bmx = y || $curl != n ]]; then
     fi
 fi
 
+_check=(libbrotli{common,dec,enc}.{a,pc} brotli/decode.h)
+if { [[ $mediainfo = y || $bmx = y || $curl != n || $cyanrip = y || $jpegxl = y ]] ||
+    { [[ $ffmpeg != no ]] && enabled libjxl; }; } &&
+    do_vcs "$SOURCE_REPO_BROTLI"; then
+    do_uninstall include/brotli lib/cmake/brotli "${_check[@]}"
+    do_cmakeinstall -DBROTLI_BUILD_TOOLS=OFF -DBROTLI_DISABLE_TESTS=ON
+    do_checkIfExist
+fi
+
 if [[ $mediainfo = y || $bmx = y || $curl != n || $cyanrip = y ]]; then
-    do_pacman_install brotli nghttp2
+    do_pacman_install nghttp2
     _check=(libcurl.{a,pc} curl/curl.h)
     case $curl in
     libressl) _deps=(libssl.a) ;;
@@ -699,7 +708,6 @@ if { [[ $jpegxl = y ]] || [[ $jpegli = y ]] || { [[ $ffmpeg != no ]] && enabled 
 fi
 
 if [[ $jpegxl = y ]] || { [[ $ffmpeg != no ]] && enabled libjxl; }; then
-    do_pacman_install brotli
     _deps=(liblcms2.a)
     _check=(libjxl{{,_threads}.a,.pc} jxl/decode.h)
     [[ $jpegxl = y ]] && _check+=(bin-global/{{c,d}jxl,jxlinfo}.exe)
@@ -1284,9 +1292,7 @@ if [[ $sox = ng || $sox = both ]]; then
         enabled libvorbis || extracommands+=(--without-oggvorbis)
         hide_conflicting_libs
         sed -i 's|found_libgsm=yes|found_libgsm=no|g' configure
-        # AudioToolboxWrapper (for ffmpeg's audiotoolbox) installs a stub CoreAudio/CoreAudio.h,
-        # which sox_ng's configure would otherwise take for macOS CoreAudio
-        do_separate_conf --disable-symlinks --with-distro=media-autobuild_suite --without-coreaudio \
+        do_separate_conf --disable-symlinks --with-distro=media-autobuild_suite \
             LIBS="-L$LOCALDESTDIR/lib ${extralibs[*]}" CFLAGS="${extracflags[*]} $CFLAGS" "${extracommands[@]}"
         do_make
         do_install src/sox_ng.exe bin-audio/
@@ -1352,6 +1358,7 @@ if { { [[ $ffmpeg != no ]] &&
     do_uninstall "${_check[@]}"
     do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/openal-soft/0001-CMake-Fix-issues-for-mingw-w64.patch" am
     do_patch "https://raw.githubusercontent.com/m-ab-s/mabs-patches/master/openal-soft/0002-CMake-include-gsl-include-for-main-lib-too.patch" am
+    grep_or_sed '<cstdlib>' common/pffft.cpp 's/^#include <cstdint>$/&\n#include <cstdlib>/'
     CC=${CC/ccache /}.bat CXX=${CXX/ccache /}.bat \
         do_cmakeinstall -DLIBTYPE=STATIC -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_ENABLE_MODULES=OFF \
             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
@@ -1870,7 +1877,7 @@ if [[ $mediainfo = y ]]; then
         CC="${CC##ccache }" CXX="${CXX##ccache }" \
         CFLAGS+=" $($PKG_CONFIG --cflags libzen)" \
         LDFLAGS+=" $($PKG_CONFIG --cflags --libs libzen)" \
-            do_cmakeinstall Project/CMake -DBUILD_ZLIB=off -DBUILD_ZENLIB=off
+            do_cmakeinstall Project/CMake -DBUILD_ZLIB=off -DBUILD_ZENLIB=off -DBUILD_BROTLI=off
         do_checkIfExist
     fi
     fix_cmake_crap_exports "$LOCALDESTDIR/lib/cmake/mediainfolib"
@@ -1963,7 +1970,8 @@ if [[ $mp4box = y ]] && do_vcs "$SOURCE_REPO_GPAC"; then
     # Disable passing rpath to the linker, as it's a no-op with ld, but an error with lld
     find . -name "Makefile" -exec grep -q rpath {} \; -exec sed -i '/^LINKFLAGS.*-rpath/s/^/#/' {} +
     LIBRARY_PATH="$(cygpath -pm "$LOCALDESTDIR/lib:$MINGW_PREFIX/lib")" \
-        do_separate_conf --static-bin --static-build --static-modules
+        do_separate_conf --static-bin --static-build --static-modules \
+        --extra-cflags=-DGNUTLS_INTERNAL_BUILD
     do_make
     log "install" make install-lib
     do_install bin/gcc/MP4Box.exe bin/gcc/gpac.exe bin-video/
@@ -3018,11 +3026,8 @@ if [[ $bmx = y ]]; then
     _check=(bin-video/{bmxtranswrap,{h264,mov,vc2}dump,mxf2raw,raw2bmx}.exe)
     _deps=(liburiparser.a)
     if do_vcs "$SOURCE_REPO_LIBBMX"; then
-        (
-            pushd deps/libMXF >/dev/null
-            do_patch "https://github.com/bbc/libMXF/commit/0a9d2129f2a883d600369b031e1ee29dc808a193.patch" am
-            popd >/dev/null
-        ) || do_exit_prompt "Did you delete the libMXF folder?"
+        do_patch "https://github.com/1480c1/bmx/commit/02876a91c58eb82f90eb7c62d06c4a8380f10ae2.patch" am
+        do_patch "https://github.com/1480c1/bmx/commit/846a4f1b2de44b0af60ccb4a1f94d8f533ff8733.patch" am
         do_uninstall libbmx-0.1.{{,l}a,pc} bin-video/bmxparse.exe \
             include/bmx-0.1 "${_check[@]}"
         do_cmakeinstall video -DUNIX=OFF -DBMX_BUILD_TESTING=OFF -DBMX_BUILD_WITH_LIBCURL=OFF -DLIBMXF_BUILD_TOOLS=OFF -DLIBMXF_BUILD_MXFDUMP=OFF
@@ -3040,7 +3045,10 @@ if [[ $cyanrip = y ]]; then
         do_patch "https://github.com/notroj/neon/pull/69.patch" am
         do_uninstall include/neon "${_check[@]}"
         do_autogen
-        do_separate_confmakeinstall --disable-{nls,debug,webdav}
+        do_separate_conf --disable-{nls,debug,webdav}
+        do_make
+        # git checkouts lack the generated docs that install-docs requires
+        log "install" make install-lib install-headers install-config
         do_checkIfExist
     fi
 
@@ -3090,7 +3098,7 @@ if [[ $cyanrip = y ]]; then
                 --enable-parser=png,mjpeg --enable-decoder=mjpeg,png \
                 --enable-demuxer=image2,singlejpeg \
                 --enable-{bzlib,zlib,lzma,iconv} \
-                --enable-filter=hdcd \
+                --enable-filter=hdcd,aemphasis,ebur128,anullsink,aresample \
                 "${cyan_ffmpeg_opts[@]}"
             do_makeinstall
             files_exist "${_check[@]}" && touch ../"build_successful${bits}_cyan"
