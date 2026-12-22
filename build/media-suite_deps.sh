@@ -9,6 +9,7 @@ SOURCE_REPO_ARIBCAPTION=https://github.com/xqq/libaribcaption.git
 SOURCE_REPO_AUDIOTOOLBOX=https://github.com/cynagenautes/AudioToolboxWrapper.git
 SOURCE_REPO_AV1AN=https://github.com/rust-av/Av1an.git
 SOURCE_REPO_AVISYNTH=https://github.com/AviSynth/AviSynthPlus.git
+SOURCE_REPO_BROTLI=https://github.com/google/brotli.git
 SOURCE_REPO_CODEC2=https://github.com/drowe67/codec2.git
 SOURCE_REPO_CURL=https://github.com/curl/curl.git
 SOURCE_REPO_CYANRIP=https://github.com/cyanreg/cyanrip.git
@@ -48,7 +49,7 @@ SOURCE_REPO_LIBASS=https://github.com/libass/libass.git
 SOURCE_REPO_LIBAVIF=https://github.com/AOMediaCodec/libavif.git
 SOURCE_REPO_LIBBDPLUS=https://code.videolan.org/videolan/libbdplus.git
 SOURCE_REPO_LIBBLURAY=https://code.videolan.org/videolan/libbluray.git
-SOURCE_REPO_LIBBMX=https://github.com/bbc/bmx.git
+SOURCE_REPO_LIBBMX=https://github.com/ebu/bmx.git
 SOURCE_REPO_LIBDE265=https://github.com/strukturag/libde265.git
 SOURCE_REPO_LIBDVDNAV=https://code.videolan.org/videolan/libdvdnav.git
 SOURCE_REPO_LIBDVDREAD=https://code.videolan.org/videolan/libdvdread.git
@@ -102,7 +103,7 @@ SOURCE_REPO_MPV=https://github.com/mpv-player/mpv.git
 SOURCE_REPO_MUJS=https://codeberg.org/ccxvii/mujs.git
 SOURCE_REPO_NEON=https://github.com/notroj/neon.git
 SOURCE_REPO_OBUPARSE=https://github.com/dwbuiten/obuparse.git
-SOURCE_REPO_OPENAL=https://github.com/kcat/openal-soft.git#tag=latest
+SOURCE_REPO_OPENAL=https://github.com/kcat/openal-soft.git
 SOURCE_REPO_OPENAPV=https://github.com/AcademySoftwareFoundation/openapv.git
 SOURCE_REPO_OPENCOLORIO=https://github.com/AcademySoftwareFoundation/OpenColorIO.git#tag=v*
 SOURCE_REPO_OPENCLHEADERS=https://github.com/KhronosGroup/OpenCL-Headers.git
